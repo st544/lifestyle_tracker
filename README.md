@@ -4,7 +4,7 @@ A mobile-first, Expo Go–compatible training calendar built with React Native +
 
 No backend. No accounts. Everything is persisted locally with AsyncStorage. Includes a lightweight calorie/macro tracker (USDA FoodData Central search + reusable recipes) to complement the calories you burn training.
 
-Training load uses a unified **calorie/MET-equivalent** model (`loadScore = baseEnergyEquivalent × stressMultiplier`) — active calories when your watch provides them, activity-specific estimates otherwise. See [CLAUDE_HIKING_LOAD_PROMPT.md](./CLAUDE_HIKING_LOAD_PROMPT.md) for the full spec.
+Training load uses a unified **calorie/MET-equivalent** model (`loadScore = baseEnergyEquivalent × stressMultiplier`) — active calories when your watch provides them, activity-specific estimates otherwise. See [CONTEXT.md](./CONTEXT.md) ("Load math") for the full spec.
 
 ---
 

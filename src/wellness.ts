@@ -24,6 +24,11 @@ export interface WellnessBreakdown {
   sleep: number | null;     // 0-100
   load: number | null;      // 0-100
   hrvBaseline?: number;     // ms, rolling 14-day mean
+  // Raw readings behind each rating, for display alongside the 0-100 scores.
+  hrvRaw?: number;          // logged overnight HRV (ms)
+  sleepHoursRaw?: number;   // logged sleep hours
+  sleepQualityRaw?: number; // logged sleep quality (0-100)
+  loadAcwr?: number;        // ACWR ratio the load-balance rating came from
   notes?: string;
 }
 
@@ -129,8 +134,15 @@ export function calculateWellness(
   // Require at least one recovery signal (HRV or sleep). Without one, we don't
   // emit a score at all — load balance alone isn't "wellness", and on planned
   // future days it would otherwise read as a misleadingly high number.
+  const raw = {
+    hrvRaw: daily?.hrv,
+    sleepHoursRaw: daily?.sleepHours,
+    sleepQualityRaw: daily?.sleepQuality,
+    loadAcwr: l != null ? acwr : undefined,
+  };
+
   if (h == null && s == null) {
-    return { score: null, hrv: h, sleep: s, load: l, hrvBaseline: baseline };
+    return { score: null, hrv: h, sleep: s, load: l, hrvBaseline: baseline, ...raw };
   }
 
   // Weighted average with renormalization for missing components
@@ -148,7 +160,7 @@ export function calculateWellness(
   }
   const score = weightSum > 0 ? Math.round(scoreSum / weightSum) : null;
 
-  return { score, hrv: h, sleep: s, load: l, hrvBaseline: baseline };
+  return { score, hrv: h, sleep: s, load: l, hrvBaseline: baseline, ...raw };
 }
 
 /** Color band for a wellness score — neon palette (also used for calendar tint). */

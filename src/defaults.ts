@@ -89,6 +89,7 @@ export const QUICK_ADD_TYPES: SessionType[] = [
   'Rock Climb',
   'Hiking',
   'Mobility / Recovery',
+  'Sauna + Cold Plunge',
   'Sauna',
   'Cold Plunge',
   'Rest',

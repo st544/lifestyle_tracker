@@ -17,12 +17,15 @@ import { ALL_TYPES } from '../defaults';
 import { calculateStreak } from '../streaks';
 import { WeekDaysRing } from '../components/WeekDaysRing';
 import { HolyMoonlightSword } from '../components/HolyMoonlightSword';
+import { StrainCard } from '../components/StrainCard';
+import { StrainDay } from '../types';
+import { subDays } from 'date-fns';
 import {
   getSessions, getSettings, seedDefaultsIfEmpty, updateSession,
   getLastSeenWeeklyPercent, saveLastSeenWeeklyPercent,
   getDailyLogs, upsertDailyLog, getDailyInsight,
   migrateSleepQualityIfNeeded, migrateLoadScoresIfNeeded,
-  getFoodEntriesForDate,
+  getFoodEntriesForDate, getStrainDays,
 } from '../storage';
 import { calculateWeeklyLoad } from '../load';
 import { readinessBand } from '../readiness';
@@ -59,6 +62,7 @@ export default function TodayScreen() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [foodEntries, setFoodEntries] = useState<FoodEntry[]>([]);
+  const [strainDays, setStrainDays] = useState<StrainDay[]>([]);
   const [insight, setInsight] = useState<DailyInsight | null>(null);
   const [insightLoading, setInsightLoading] = useState(false);
   const [insightError, setInsightError] = useState<string | null>(null);
@@ -103,9 +107,10 @@ export default function TodayScreen() {
       console.warn('Strava sync failed:', err);
     }
 
-    const [s0, st, logs0, food] = await Promise.all([
-      getSessions(), getSettings(), getDailyLogs(), getFoodEntriesForDate(todayString()),
+    const [s0, st, logs0, food, strain] = await Promise.all([
+      getSessions(), getSettings(), getDailyLogs(), getFoodEntriesForDate(todayString()), getStrainDays(),
     ]);
+    setStrainDays(strain);
 
     // Best-effort Health Connect sync (Android + opted-in). No-ops otherwise.
     // Re-fetch sessions/logs afterward so freshly-imported records render now.
@@ -114,10 +119,10 @@ export default function TodayScreen() {
     if (Platform.OS === 'android' && st.healthConnectEnabled) {
       try {
         const hc = await syncHealthConnect();
-        if (hc.importedSessions > 0 || hc.importedDailyLogs > 0) {
+        if (hc.importedDailyLogs > 0 || hc.strainDays > 0) {
           toast.success(
-            `Health Connect: ${hc.importedSessions} session${hc.importedSessions === 1 ? '' : 's'}` +
-            `, ${hc.importedDailyLogs} daily log${hc.importedDailyLogs === 1 ? '' : 's'}`,
+            `Health Connect: ${hc.importedDailyLogs} log${hc.importedDailyLogs === 1 ? '' : 's'}` +
+            (hc.strainDays > 0 ? `, ${hc.strainDays} strain day${hc.strainDays === 1 ? '' : 's'}` : ''),
           );
           [s, logs] = await Promise.all([getSessions(), getDailyLogs()]);
         }
@@ -175,6 +180,14 @@ export default function TodayScreen() {
   const fatSum = Math.round(foodEntries.reduce((a, e) => a + (e.fatG || 0), 0));
   const calGoal = settings.dailyCalorieGoal;
   const calPct = calGoal && calGoal > 0 ? Math.min(100, (calConsumed / calGoal) * 100) : 0;
+
+  // Strain (today + 7-day average)
+  const todayStrain = strainDays.find((d) => d.date === today)?.strain;
+  const last7Strain = (() => {
+    const cutoff = toDateString(subDays(new Date(), 7));
+    const vals = strainDays.filter((d) => d.date >= cutoff && d.strain > 0).map((d) => d.strain);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : undefined;
+  })();
 
   const { startStr, endStr } = weekRange(new Date(), settings.weekStartsOn);
   const weekSessions = sessions.filter((s) => isInRange(s.date, startStr, endStr));
@@ -328,6 +341,14 @@ export default function TodayScreen() {
             onChange={updateLog}
             onOpenFull={() => nav.navigate('DailyLog', { date: today })}
             onOpenWellness={() => nav.navigate('Wellness')}
+          />
+        </FadeInView>
+
+        <FadeInView delay={170}>
+          <StrainCard
+            strain={todayStrain}
+            avg7={last7Strain}
+            onPress={() => { haptics.tap(); nav.navigate('Strain'); }}
           />
         </FadeInView>
 

@@ -1,5 +1,6 @@
 import 'react-native-gesture-handler';
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { AppState, AppStateStatus, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer, DarkTheme } from '@react-navigation/native';
@@ -24,6 +25,7 @@ import JsonImportScreen from './src/screens/JsonImportScreen';
 import HealthConnectSetupScreen from './src/screens/HealthConnectSetupScreen';
 import WellnessScreen from './src/screens/WellnessScreen';
 import ReadinessScreen from './src/screens/ReadinessScreen';
+import StrainScreen from './src/screens/StrainScreen';
 import NutritionScreen from './src/screens/NutritionScreen';
 import RecipeBuilderScreen from './src/screens/RecipeBuilderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
@@ -33,6 +35,8 @@ import { AnimatedTabIcon } from './src/components/AnimatedTabIcon';
 import { ElevatedAddTab } from './src/components/ElevatedAddTab';
 import { ToastHost } from './src/components/ToastHost';
 import { RootStackParamList, TabsParamList } from './src/navigation';
+import { syncHealthConnect } from './src/api/health-connect-sync';
+import { getSettings } from './src/storage';
 
 const Tabs = createBottomTabNavigator<TabsParamList>();
 const Root = createNativeStackNavigator<RootStackParamList>();
@@ -113,6 +117,23 @@ function TabsNavigator() {
 }
 
 export default function App() {
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = AppState.addEventListener('change', async (next: AppStateStatus) => {
+      if (appStateRef.current !== 'active' && next === 'active') {
+        // App came to foreground — run HC sync if enabled (debounced inside).
+        try {
+          const s = await getSettings();
+          if (s.healthConnectEnabled) await syncHealthConnect();
+        } catch {}
+      }
+      appStateRef.current = next;
+    });
+    return () => sub.remove();
+  }, []);
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
@@ -144,6 +165,7 @@ export default function App() {
             <Root.Screen name="HealthConnect" component={HealthConnectSetupScreen} options={{ title: 'Health Connect', presentation: 'modal' }} />
             <Root.Screen name="Wellness" component={WellnessScreen} options={{ title: 'Wellness', presentation: 'modal' }} />
             <Root.Screen name="Readiness" component={ReadinessScreen} options={{ title: 'Training Readiness', presentation: 'modal' }} />
+            <Root.Screen name="Strain" component={StrainScreen} options={{ title: 'Strain', presentation: 'modal' }} />
             <Root.Screen name="Nutrition" component={NutritionScreen} options={{ title: 'Nutrition', presentation: 'modal' }} />
             <Root.Screen name="RecipeBuilder" component={RecipeBuilderScreen} options={{ title: 'New Recipe', presentation: 'modal' }} />
           </Root.Navigator>

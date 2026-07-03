@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -8,6 +8,7 @@ import { WellnessRing } from './WellnessRing';
 import { LoadBar } from './LoadBar';
 import { TypewriterText } from './TypewriterText';
 import { AnimatedNumber } from './AnimatedNumber';
+import { InfoModal, InfoSection, infoStyles } from './InfoModal';
 import { getLoadZone } from '../load';
 import * as haptics from '../haptics';
 
@@ -30,6 +31,7 @@ interface Props {
 export function TrainingReadinessCard({
   readiness, onPress, smartMessage, completedPercent, projectedPercent,
 }: Props) {
+  const [infoOpen, setInfoOpen] = useState(false);
   const band = readinessBand(readiness.score);
   const hasReadSection =
     smartMessage != null && completedPercent != null && projectedPercent != null;
@@ -42,6 +44,20 @@ export function TrainingReadinessCard({
     ? { onPress: () => { haptics.tap(); onPress(); } }
     : {};
 
+  // --- Build the "actual reading" strings shown under each rating label ----
+  const isRhr = readiness.recoverySource === 'restingHr';
+  const unit = isRhr ? 'bpm' : 'ms';
+  const recoveryLabel = isRhr ? 'Rest HR Rating' : 'HRV Rating';
+  const recoveryActual = readiness.recoveryRaw != null
+    ? `${Math.round(readiness.recoveryRaw)}${unit}${readiness.hrvBaseline ? ` · base ${Math.round(readiness.hrvBaseline)}${unit}` : ''}`
+    : 'no data';
+  const sleepActual = readiness.sleepAvg3d != null
+    ? `${readiness.sleepAvg3d.toFixed(1)}h${readiness.sleepQualityAvg3d != null ? ` · Q${Math.round(readiness.sleepQualityAvg3d)}` : ''} avg 3d`
+    : 'no data';
+  const loadActual = readiness.weeklyLoadAbsolute != null
+    ? `${Math.round(readiness.weeklyLoadAbsolute)}${readiness.weeklyLoadPercent != null ? ` · ${Math.round(readiness.weeklyLoadPercent)}% of wk` : ''}`
+    : '';
+
   return (
     <Wrapper {...wrapperProps} style={[styles.outer, { borderColor: band.color + '66' }]}>
       <LinearGradient
@@ -52,9 +68,14 @@ export function TrainingReadinessCard({
       >
         <View style={styles.headerRow}>
           <Text style={[styles.header, { color: band.color }]}>TRAINING READINESS</Text>
-          {onPress && (
-            <Ionicons name="chevron-forward" size={16} color={band.color} />
-          )}
+          <View style={styles.headerActions}>
+            <Pressable onPress={() => { haptics.tap(); setInfoOpen(true); }} hitSlop={8}>
+              <Ionicons name="information-circle-outline" size={18} color={band.color} />
+            </Pressable>
+            {onPress && (
+              <Ionicons name="chevron-forward" size={16} color={band.color} />
+            )}
+          </View>
         </View>
 
         <View style={styles.body}>
@@ -62,28 +83,22 @@ export function TrainingReadinessCard({
 
           <View style={styles.right}>
             <Line
-              label="HRV"
+              label={recoveryLabel}
               value={readiness.hrv}
               trend={readiness.hrvTrend}
-              hint={readiness.hrvBaseline
-                ? `base ${Math.round(readiness.hrvBaseline)}ms`
-                : 'no baseline'}
+              actual={recoveryActual}
             />
             <Line
-              label="Sleep"
+              label="Sleep Rating"
               value={readiness.sleep}
               trend={readiness.sleepTrend}
-              hint={readiness.sleepAvg3d
-                ? `${readiness.sleepAvg3d.toFixed(1)}h avg 3d`
-                : 'no data'}
+              actual={sleepActual}
             />
             <Line
-              label="Load"
+              label="Load Rating"
               value={readiness.load}
               trend={readiness.loadTrend}
-              hint={readiness.weeklyLoadPercent != null
-                ? `${Math.round(readiness.weeklyLoadPercent)}% of wk`
-                : ''}
+              actual={loadActual}
             />
           </View>
         </View>
@@ -115,22 +130,61 @@ export function TrainingReadinessCard({
           </>
         )}
       </LinearGradient>
+
+      <InfoModal
+        visible={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        title="How readiness is scored"
+        accent={band.color}
+      >
+        <InfoSection>
+          A forward-looking <Text style={infoStyles.bold}>0–100</Text> estimate of how ready
+          you are to train hard today. Each input becomes its own 0–100 rating, then they're
+          blended into the final score. The "rating" is an arbitrary 0–100 scale — not the raw
+          HRV/sleep/load number, which is shown beneath each rating.
+        </InfoSection>
+        <InfoSection heading="Weighting">
+          <Text style={infoStyles.body}>
+            <Text style={infoStyles.bold}>Recovery 50% · Sleep 35% · Load 15%.</Text> If an
+            input is missing, it drops out and the others renormalize to fill 100%.
+          </Text>
+        </InfoSection>
+        <InfoSection heading={isRhr ? 'Rest HR Rating' : 'HRV Rating'}>
+          {isRhr
+            ? 'Resting heart rate vs your 14-day baseline, plus a 3-day trend. Lower than baseline = better recovery. HRV is preferred when available — resting HR is the fallback.'
+            : 'Last night’s HRV vs your 14-day baseline, plus a 3-day trend kicker. At baseline ≈ 85; 15% above baseline caps at 100. A rising 3-day trend adds a few points.'}
+        </InfoSection>
+        <InfoSection heading="Sleep Rating">
+          Average of the last 3 nights. 7–9.5h scores 100; shorter or much longer drops it.
+          Blended 60/40 with your sleep-quality score when available.
+        </InfoSection>
+        <InfoSection heading="Load Rating">
+          This week’s projected training load vs your target. 60–90% is the sweet spot
+          (100); overreaching above ~110% is penalized, and very light weeks dip slightly.
+        </InfoSection>
+        <InfoSection heading="Note">
+          Strain is tracked as a separate, independent metric and does NOT affect this score.
+        </InfoSection>
+      </InfoModal>
     </Wrapper>
   );
 }
 
 function Line({
-  label, value, trend, hint,
-}: { label: string; value: number | null; trend: TrendDirection; hint: string }) {
+  label, value, trend, actual,
+}: { label: string; value: number | null; trend: TrendDirection; actual: string }) {
   return (
     <View style={styles.line}>
-      <Text style={styles.lineLabel}>{label}</Text>
+      <View style={styles.lineLeft}>
+        <Text style={styles.lineLabel}>{label}</Text>
+        <Text style={styles.lineActual}>{actual}</Text>
+      </View>
       <View style={styles.lineRight}>
         <TrendArrow direction={trend} />
         <Text style={[styles.lineValue, value == null && { color: colors.textFaint }]}>
           {value == null ? '—' : Math.round(value)}
         </Text>
-        <Text style={styles.lineHint}>{hint}</Text>
+        <Text style={styles.lineMax}>/100</Text>
       </View>
     </View>
   );
@@ -162,18 +216,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.sm,
   },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   header: {
     fontSize: fontSize.xs,
     fontWeight: '800',
     letterSpacing: 1.5,
   },
   body: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
-  right: { flex: 1, gap: 6 },
+  right: { flex: 1, gap: 8 },
   line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  lineLeft: { flex: 1 },
   lineLabel: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '700' },
-  lineRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  lineValue: { color: colors.text, fontSize: fontSize.md, fontWeight: '800', minWidth: 28, textAlign: 'right' },
-  lineHint: { color: colors.textFaint, fontSize: fontSize.xs, minWidth: 78, textAlign: 'right' },
+  lineActual: { color: colors.textFaint, fontSize: fontSize.xs, marginTop: 1 },
+  lineRight: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
+  lineValue: { color: colors.text, fontSize: fontSize.lg, fontWeight: '800', minWidth: 26, textAlign: 'right' },
+  lineMax: { color: colors.textFaint, fontSize: fontSize.xs, fontWeight: '600' },
   verdict: {
     marginTop: spacing.md,
     fontSize: fontSize.sm,

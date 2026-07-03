@@ -3,9 +3,11 @@
  * imported, maps each to a `Session` (with RPE estimated from HR + duration),
  * and writes the new sessions to AsyncStorage.
  *
- * Designed to be safe to call on every TodayScreen focus: deduplicates by
- * Strava activity ID, refreshes the access token when needed, no-ops if
- * the user hasn't connected Strava yet.
+ * Designed to be safe to call on every TodayScreen focus. Dedup is
+ * CONTENT-based (not by a permanent synced-id ledger): an incoming activity is
+ * skipped only when an exact-stats copy already exists locally, so an activity
+ * you deleted locally is re-imported on the next sync. Refreshes the access
+ * token when needed; no-ops if the user hasn't connected Strava yet.
  */
 
 import {
@@ -13,14 +15,14 @@ import {
   HikingDifficulty,
 } from '../types';
 import {
-  addSession, getSettings, getStravaTokens, saveStravaTokens,
-  getStravaSyncState, saveStravaSyncState,
+  addSession, getSessions, getSettings, getStravaTokens, saveStravaTokens,
+  getStravaSyncState, saveStravaSyncState, sessionFingerprint, getIgnoredFingerprints,
 } from '../storage';
 import { toDateString } from '../dates';
-import { calculateLoadScore } from '../load';
+import { calculateLoadScore, classifyHikingDifficulty } from '../load';
 import { estimateRpe, inferRunSubtype } from '../rpe';
 import {
-  StravaActivity, ensureFreshTokens, listActivitiesAfter, StravaError,
+  StravaActivity, ensureFreshTokens, listActivitiesAfter, getActivityById, StravaError,
 } from './strava';
 
 export interface SyncResult {
@@ -33,6 +35,13 @@ export interface SyncResult {
 
 /** Default initial backfill window when there is no `lastSyncedAt` yet. */
 const INITIAL_BACKFILL_DAYS = 30;
+
+/**
+ * Every sync re-scans this many days back (not just forward of the high-water
+ * mark), so an activity deleted locally within this window is re-fetched and
+ * re-imported. Outside this window a deletion can't be undone.
+ */
+const REFRESH_WINDOW_DAYS = 45;
 
 /**
  * Run a Strava sync. Returns a result summary. Throws StravaError only on
@@ -66,39 +75,57 @@ export async function syncStravaActivities(): Promise<SyncResult> {
   }
 
   const syncState = await getStravaSyncState();
-  const afterUnix =
-    syncState.lastSyncedAt > 0
-      ? syncState.lastSyncedAt
-      : Math.floor(Date.now() / 1000) - INITIAL_BACKFILL_DAYS * 86400;
+  const nowSec = Math.floor(Date.now() / 1000);
+  // Re-scan a rolling window every sync (NOT just forward of the high-water mark)
+  // so a locally-deleted activity within the window is re-fetched and re-imported.
+  const afterUnix = syncState.lastSyncedAt > 0
+    ? Math.min(syncState.lastSyncedAt, nowSec - REFRESH_WINDOW_DAYS * 86400)
+    : nowSec - INITIAL_BACKFILL_DAYS * 86400;
 
   const activities = await listActivitiesAfter(activeTokens.accessToken, afterUnix);
 
-  const seen = new Set(syncState.syncedIds);
+  // Content-based dedup: skip an incoming activity only when an exact-stats copy
+  // already exists locally. The fingerprint (date + start time + type + duration +
+  // distance + elevation) uniquely identifies an activity and is derivable from the
+  // cheap summary — so we can dedup WITHOUT a detail fetch, and only spend the
+  // per-activity detail call (for calories) on genuinely new / re-imported ones.
+  const existing = await getSessions();
+  const fingerprints = new Set(existing.map(sessionFingerprint));
+  // Fingerprints the user permanently deleted — never re-import a match.
+  const ignored = await getIgnoredFingerprints();
+
   let imported = 0;
   let skipped = 0;
   let errored = 0;
   let newLastSyncedAt = syncState.lastSyncedAt;
 
   for (const act of activities) {
-    if (seen.has(act.id)) { skipped += 1; continue; }
     try {
-      const session = activityToSession(act, settings);
-      if (!session) { skipped += 1; }
-      else {
-        await addSession(session);
-        imported += 1;
-      }
-      seen.add(act.id);
-      // Track high-water mark for next sync (start_date is ISO Z)
+      // Map from the summary first (no detail fetch) to get the dedup fingerprint.
+      const summary = activityToSession(act, settings);
+      if (!summary) { skipped += 1; continue; }   // unmapped sport type
+
       const startUnix = Math.floor(new Date(act.start_date).getTime() / 1000);
       if (startUnix > newLastSyncedAt) newLastSyncedAt = startUnix;
+
+      const fp = sessionFingerprint(summary);
+      // Skip if the user permanently deleted this activity, or an exact copy exists.
+      if (ignored.has(fp) || fingerprints.has(fp)) { skipped += 1; continue; }
+
+      // New (or previously deleted) → fetch detail for calories, then import.
+      let detail = act;
+      try { detail = await getActivityById(activeTokens.accessToken, act.id); } catch {}
+      const full = activityToSession(detail, settings) ?? summary;
+      await addSession(full);
+      fingerprints.add(fp); // guard against same-run duplicates (detail keeps the same fingerprint)
+      imported += 1;
     } catch {
       errored += 1;
     }
   }
 
   await saveStravaSyncState({
-    syncedIds: Array.from(seen),
+    syncedIds: syncState.syncedIds, // ledger retained for export meta; no longer used for dedup
     lastSyncedAt: newLastSyncedAt,
   });
 
@@ -134,12 +161,7 @@ function activityToSession(
 
   let subtype: string | undefined;
   if (type === 'Run') {
-    subtype = inferRunSubtype({
-      durationMinutes,
-      averageHeartRate: act.average_heartrate,
-      maxHeartRateInActivity: act.max_heartrate,
-      userMaxHeartRate: maxHr,
-    });
+    subtype = inferRunSubtypeForActivity(act, durationMinutes, maxHr);
   }
 
   // Local date the activity started on
@@ -167,7 +189,7 @@ function activityToSession(
     if (typeof act.total_elevation_gain === 'number' && act.total_elevation_gain > 0) {
       elevationGainFeet = Math.round(act.total_elevation_gain * 3.28084);
     }
-    hikingDifficulty = inferHikingDifficulty(miles, elevationGainFeet);
+    hikingDifficulty = classifyHikingDifficulty(elevationGainFeet, miles) ?? 'Moderate';
   }
 
   const status: SessionStatus = 'Completed';
@@ -197,22 +219,44 @@ function activityToSession(
 }
 
 /**
- * Rough hiking difficulty from elevation gain per mile. Used only when
- * importing from Strava (manual hikes set difficulty in the form).
- *   < 150 ft/mi → Easy/flat · < 350 → Moderate · < 600 → Hilly ·
- *   < 900 → Hard/steep · else Very hard/mountain.
+ * Infer run subtype from pace + distance + sport_type for a Strava activity.
+ * Falls back to HR-based inference when pace is unavailable.
  */
-function inferHikingDifficulty(
-  miles?: number,
-  elevationGainFeet?: number,
-): HikingDifficulty {
-  if (!miles || miles <= 0 || !elevationGainFeet) return 'Moderate';
-  const perMile = elevationGainFeet / miles;
-  if (perMile < 150) return 'Easy / flat';
-  if (perMile < 350) return 'Moderate';
-  if (perMile < 600) return 'Hilly';
-  if (perMile < 900) return 'Hard / steep';
-  return 'Very hard / mountain';
+function inferRunSubtypeForActivity(
+  act: StravaActivity,
+  durationMinutes: number,
+  maxHr: number,
+): string {
+  const sportType = (act.sport_type || act.type || '').toLowerCase();
+  if (sportType === 'trailrun') return 'Trail run';
+
+  const totalMiles = act.distance > 0 ? act.distance / 1609.344 : 0;
+  const paceMinPerMile = totalMiles > 0 && act.moving_time > 0
+    ? (act.moving_time / 60) / totalMiles
+    : undefined;
+
+  // Elevation per mile — large gain on a road run → Hilly run
+  const ftPerMile = totalMiles > 0 && typeof act.total_elevation_gain === 'number'
+    ? (act.total_elevation_gain * 3.28084) / totalMiles
+    : 0;
+
+  if (totalMiles >= 11) return 'Long easy run';
+  if (ftPerMile >= 150) return 'Hilly run';
+
+  if (paceMinPerMile != null) {
+    if (paceMinPerMile <= 6.5) return 'Race / time trial';
+    if (paceMinPerMile <= 7.5) return 'Intervals';
+    if (paceMinPerMile <= 8.5) return 'Tempo';
+    return 'Easy / Zone 2';
+  }
+
+  // Fall back to HR-based inference when pace is unavailable
+  return inferRunSubtype({
+    durationMinutes,
+    averageHeartRate: act.average_heartrate,
+    maxHeartRateInActivity: act.max_heartrate,
+    userMaxHeartRate: maxHr,
+  });
 }
 
 /** Strava sport_type → our SessionType. Returns null if we don't map it. */

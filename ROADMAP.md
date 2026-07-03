@@ -1,6 +1,8 @@
 # ROADMAP.md
 
 > Living list of what's built, what's planned, and what's been explicitly ruled out. Update this after every significant change.
+>
+> **Recently shipped:** hiking training-load v3 rework + a batch of fixes/features (strain recompute & foreground-sync, Health-Connect-biometrics-only, Strava content-based dedup + calorie/subtype fixes, load-transparency UI). Per-file record in [`report.md`](./report.md); current-state docs in [`CONTEXT.md`](./CONTEXT.md).
 
 ## Shipped (v1)
 
@@ -16,7 +18,7 @@
 ### Tracking
 - 10 session types (incl. **Hiking**), 5 statuses
 - Per-type defaults (duration / RPE / subtypes / locations); Hiking uses difficulty + pack weight + elevation + trail name
-- **Calorie/MET-equivalent load model** (`loadScore = baseEnergyEquivalent × stressMultiplier`): active calories when known, RPE/MET fallbacks otherwise. Replaced the old `duration × intensity × multiplier` model. Body weight (kg) in Settings drives MET fallbacks. See `CLAUDE_HIKING_LOAD_PROMPT.md` + CONTEXT.md "Load math".
+- **Calorie/MET-equivalent load model** (`loadScore = baseEnergyEquivalent × stressMultiplier`): active calories when known, RPE/MET fallbacks otherwise. Replaced the old `duration × intensity × multiplier` model. Body weight (kg) in Settings drives MET fallbacks. See CONTEXT.md "Load math".
 - Weekly load zones (Light → Overreaching)
 - Smart message generator on Today (varies by load and recent-day intensity)
 - Optional `miles` field on Run sessions
@@ -68,7 +70,7 @@
 - Scope: no barcode scan / micros / meal grouping yet — see ideas below
 
 ### Health Connect (Garmin → Health Connect → app, Android)
-- **Native module integration** (`react-native-health-connect` v3 + Expo config plugin) — **ends Expo Go**, requires a development build (`DEV_BUILD_GUIDE.md`).
+- **Native module integration** (`react-native-health-connect` v3 + Expo config plugin) — **ends Expo Go**, requires a development build (see CONTEXT.md "Building & running").
 - `src/api/health-connect.ts` guarded wrapper (no-op on iOS / when unavailable / denied) + `health-connect-sync.ts` runner mirroring the Strava pipeline (read since HWM, dedup on record id, 30-day backfill).
 - Imports: HRV → `DailyLog.hrv`, sleep duration → `DailyLog.sleepHours`, resting HR → new `DailyLog.restingHr`, exercise sessions → `Session` (reusing `estimateRpe` + `calculateLoadScore`, with active calories / distance / HR from overlapping records).
 - `HealthConnectSetupScreen` (availability, grant permissions, sync now, last-synced, open HC settings, auto-sync toggle → `Settings.healthConnectEnabled`); Android-only row in Settings. App-open sync gated in `TodayScreen.load()`.
@@ -120,7 +122,7 @@
 ## Explicitly ruled out (don't propose these)
 
 - **Direct Garmin Health API integration.** Requires partner approval and a backend. The Strava sync covers ~90% of the same data (activities + HR + distance + suffer score) since Garmin Connect auto-syncs everything to Strava — go through that instead.
-- **Health Connect (Android).** No longer ruled out — spec'd and ready to build (see `HEALTH_CONNECT.md`). Moved to "planned next #1." Accepts the Expo-Go→dev-build trade-off.
+- **Health Connect (Android).** No longer ruled out — **now built** (see CONTEXT.md "Building & running" + the Health Connect section above). Accepts the Expo-Go→dev-build trade-off.
 - **Apple Watch / HealthKit (iOS).** Still deferred. Same write targets as Health Connect, different native module; build as a parallel path after the Android one proves out.
 - **Generic habit tracker features.** This is a training calendar, not Streaks/Done/etc.
 - **Authentication.** Local-first, single user.

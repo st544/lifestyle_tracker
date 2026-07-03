@@ -16,10 +16,12 @@ import {
   Session, SessionStatus, SessionType, Settings, DEFAULT_SETTINGS, HikingDifficulty,
 } from '../types';
 import {
-  addSession, updateSession, deleteSession, getSessions, getSettings, addTemplate,
+  addSession, updateSession, deleteSession, deleteSessionPermanently,
+  getSessions, getSettings, addTemplate,
 } from '../storage';
 import { TYPE_DEFAULTS, ALL_TYPES, HIKING_DIFFICULTIES, DEFAULT_HIKING_DIFFICULTY } from '../defaults';
-import { calculateLoadScore, calculateWeeklyLoad } from '../load';
+import { calculateLoadScore, calculateWeeklyLoad, classifyHikingDifficulty } from '../load';
+import { InfoModal, InfoSection, infoStyles } from '../components/InfoModal';
 import {
   todayString, parseDateString, toDateString, formatLong, parseTime, timeFromDate,
   weekRange, isInRange, formatTime,
@@ -61,8 +63,10 @@ export default function AddSessionScreen() {
   const [packWeight, setPackWeight] = useState<string>('');
   const [trailName, setTrailName] = useState<string>('');
   const [hikingDifficulty, setHikingDifficulty] = useState<HikingDifficulty>(DEFAULT_HIKING_DIFFICULTY);
+  const [steps, setSteps] = useState<string>('');
 
   const [showDate, setShowDate] = useState(false);
+  const [showLoadInfo, setShowLoadInfo] = useState(false);
   const [showTime, setShowTime] = useState(false);
 
   const [editingId, setEditingId] = useState<string | undefined>(params.sessionId);
@@ -98,6 +102,7 @@ export default function AddSessionScreen() {
           setPackWeight(existing.packWeightLbs !== undefined ? String(existing.packWeightLbs) : '');
           setTrailName(existing.trailName ?? '');
           setHikingDifficulty(existing.hikingDifficulty ?? DEFAULT_HIKING_DIFFICULTY);
+          setSteps(existing.steps !== undefined ? String(existing.steps) : '');
         }
       }
     })();
@@ -123,6 +128,7 @@ export default function AddSessionScreen() {
       setElevationGain('');
       setPackWeight('');
       setTrailName('');
+      setSteps('');
     }
     setHikingDifficulty(DEFAULT_HIKING_DIFFICULTY);
   }, []);
@@ -137,6 +143,11 @@ export default function AddSessionScreen() {
   const milesNum = miles.trim() !== '' ? parseFloat(miles) : undefined;
   const elevationNum = elevationGain.trim() !== '' ? Math.max(0, Math.round(parseFloat(elevationGain))) : undefined;
   const packNum = packWeight.trim() !== '' ? Math.max(0, parseFloat(packWeight)) : undefined;
+  const stepsNum = steps.trim() !== '' ? Math.max(0, Math.round(parseFloat(steps))) : undefined;
+
+  // Auto-classify hiking difficulty when both distance + elevation are known.
+  const autoDifficulty = type === 'Hiking' ? classifyHikingDifficulty(elevationNum, milesNum) : undefined;
+  const effectiveDifficulty: HikingDifficulty = autoDifficulty ?? hikingDifficulty;
 
   // Live load preview
   const loadScore = useMemo(
@@ -145,13 +156,13 @@ export default function AddSessionScreen() {
         type, subtype, durationMinutes: duration, intensity,
         activeCalories: caloriesNum,
         miles: (type === 'Run' || type === 'Hiking') ? milesNum : undefined,
-        hikingDifficulty: type === 'Hiking' ? hikingDifficulty : undefined,
+        hikingDifficulty: type === 'Hiking' ? effectiveDifficulty : undefined,
         packWeightLbs: type === 'Hiking' ? packNum : undefined,
         elevationGainFeet: type === 'Hiking' ? elevationNum : undefined,
       },
       settings.bodyWeightKg,
     ),
-    [type, subtype, duration, intensity, caloriesNum, milesNum, hikingDifficulty, packNum, elevationNum, settings.bodyWeightKg]
+    [type, subtype, duration, intensity, caloriesNum, milesNum, effectiveDifficulty, packNum, elevationNum, settings.bodyWeightKg]
   );
 
   const { startStr, endStr } = weekRange(parseDateString(date), settings.weekStartsOn);
@@ -182,6 +193,7 @@ export default function AddSessionScreen() {
   const showCalories = ['BJJ', 'Lift', 'Run', 'Rock Climb', 'Hiking'].includes(type);
   const showDistance = type === 'Run' || type === 'Hiking';
   const isHiking = type === 'Hiking';
+
   // Pace (min/mi) shown for runs when both distance + duration are present.
   const pace = type === 'Run' && milesNum && milesNum > 0
     ? duration / milesNum
@@ -205,9 +217,10 @@ export default function AddSessionScreen() {
       activeCalories: showCalories ? caloriesNum : undefined,
       // Hiking-only context.
       elevationGainFeet: isHiking ? elevationNum : undefined,
-      hikingDifficulty: isHiking ? hikingDifficulty : undefined,
+      hikingDifficulty: isHiking ? effectiveDifficulty : undefined,
       packWeightLbs: isHiking ? packNum : undefined,
       trailName: isHiking && trailName.trim() !== '' ? trailName.trim() : undefined,
+      steps: isHiking ? stepsNum : undefined,
       loadScore,
     };
 
@@ -242,6 +255,27 @@ export default function AddSessionScreen() {
         },
       },
     ]);
+  };
+
+  const onDeletePermanently = () => {
+    if (!editingId) return;
+    Alert.alert(
+      'Delete permanently?',
+      'This deletes the session and stops Strava from ever re-importing this exact activity ' +
+      '(same date, start time, type, duration, distance, and elevation). Use this for activities ' +
+      'you never want back.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete permanently', style: 'destructive',
+          onPress: async () => {
+            await deleteSessionPermanently(editingId);
+            toast.info('Deleted — Strava won’t re-import this activity');
+            nav.goBack();
+          },
+        },
+      ],
+    );
   };
 
   const onSaveAsTemplate = async () => {
@@ -388,21 +422,36 @@ export default function AddSessionScreen() {
             </>
           )}
 
-          {/* Hiking difficulty */}
+          {/* Hiking difficulty — auto-locked when distance + elevation are both known */}
           {isHiking && (
             <>
-              <Text style={styles.label}>Difficulty</Text>
-              <View style={styles.chipRow}>
-                {HIKING_DIFFICULTIES.map((d) => (
-                  <Pill
-                    key={d}
-                    label={d}
-                    selected={hikingDifficulty === d}
-                    color={typeColors[type]}
-                    onPress={() => setHikingDifficulty(d)}
-                  />
-                ))}
+              <View style={styles.labelRow}>
+                <Text style={styles.label}>Difficulty</Text>
+                {autoDifficulty ? (
+                  <View style={styles.autoBadge}>
+                    <Text style={styles.autoBadgeText}>auto</Text>
+                  </View>
+                ) : null}
               </View>
+              {autoDifficulty ? (
+                <View style={[styles.chipRow]}>
+                  <View style={[styles.pill, { borderColor: typeColors[type], backgroundColor: typeColors[type] + '22' }]}>
+                    <Text style={[styles.pillText, { color: typeColors[type] }]}>{autoDifficulty}</Text>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.chipRow}>
+                  {HIKING_DIFFICULTIES.map((d) => (
+                    <Pill
+                      key={d}
+                      label={d}
+                      selected={hikingDifficulty === d}
+                      color={typeColors[type]}
+                      onPress={() => setHikingDifficulty(d)}
+                    />
+                  ))}
+                </View>
+              )}
             </>
           )}
 
@@ -469,6 +518,15 @@ export default function AddSessionScreen() {
                 placeholderTextColor={colors.textFaint}
                 value={trailName}
                 onChangeText={setTrailName}
+              />
+              <Text style={styles.label}>Steps</Text>
+              <TextInput
+                style={styles.textInput}
+                placeholder="Optional · e.g. 24000"
+                placeholderTextColor={colors.textFaint}
+                keyboardType="number-pad"
+                value={steps}
+                onChangeText={setSteps}
               />
             </>
           )}
@@ -549,7 +607,12 @@ export default function AddSessionScreen() {
         <Card>
           <View style={styles.previewRow}>
             <Text style={styles.previewLabel}>This session load</Text>
-            <Text style={[styles.previewValue, { color: typeColors[type] }]}>{loadScore}</Text>
+            <View style={styles.previewValueRow}>
+              <Text style={[styles.previewValue, { color: typeColors[type] }]}>{loadScore}</Text>
+              <Pressable onPress={() => setShowLoadInfo(true)} hitSlop={10}>
+                <Ionicons name="information-circle-outline" size={18} color={colors.textDim} />
+              </Pressable>
+            </View>
           </View>
           <View style={styles.previewRow}>
             <Text style={styles.previewLabel}>Projected weekly</Text>
@@ -562,15 +625,33 @@ export default function AddSessionScreen() {
           </Text>
           {showCalories && (
             <Text style={styles.previewNote}>
-              {caloriesNum !== undefined
-                ? 'Load from active calories × activity multiplier.'
-                : hikingNeedsCaloriesEstimate
-                  ? 'No calories entered — load is estimated from duration, difficulty, and body weight.'
-                  : 'No calories entered — load is estimated from duration, body weight, and intensity.'}
+              {isHiking
+                ? autoDifficulty
+                  ? caloriesNum !== undefined
+                    ? 'Method 1: calories (guarded by work-model) × structural premium × intensity.'
+                    : 'Method 2: distance + elevation work-model × structural premium × intensity.'
+                  : 'Method 3: difficulty-proxy elevation × work-model × structural premium × intensity.'
+                : caloriesNum !== undefined
+                  ? 'Load from active calories × activity multiplier.'
+                  : 'No calories entered — load estimated from MET × body weight × duration.'}
             </Text>
           )}
         </Card>
       </Section>
+
+      <InfoModal
+        visible={showLoadInfo}
+        onClose={() => setShowLoadInfo(false)}
+        title="How load is calculated"
+        accent={typeColors[type]}
+      >
+        {buildLoadInfoContent(type, {
+          caloriesNum, milesNum, elevationNum, packNum,
+          duration, intensity, autoDifficulty, effectiveDifficulty,
+          bodyWeightKg: settings.bodyWeightKg ?? 80,
+          loadScore,
+        })}
+      </InfoModal>
 
       <View style={styles.actions}>
         <View style={styles.saveWrap}>
@@ -600,6 +681,15 @@ export default function AddSessionScreen() {
             <Text style={[styles.secondaryText, { color: colors.danger }]}>Delete</Text>
           </Pressable>
         )}
+        {editingId && (
+          <Pressable
+            style={[styles.secondaryBtn, { borderColor: colors.danger, backgroundColor: colors.danger + '18' }]}
+            onPress={onDeletePermanently}
+          >
+            <Ionicons name="ban-outline" size={16} color={colors.danger} />
+            <Text style={[styles.secondaryText, { color: colors.danger }]}>Delete Permanently</Text>
+          </Pressable>
+        )}
       </View>
       <View style={{ height: spacing.xxl }} />
     </ScrollView>
@@ -626,6 +716,106 @@ function formatDuration(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+interface LoadInfoParams {
+  caloriesNum?: number; milesNum?: number; elevationNum?: number; packNum?: number;
+  duration: number; intensity: number;
+  autoDifficulty?: HikingDifficulty; effectiveDifficulty: HikingDifficulty;
+  bodyWeightKg: number; loadScore: number;
+}
+
+function buildLoadInfoContent(type: SessionType, p: LoadInfoParams): React.ReactNode {
+  const E_DIST = 0.6, E_ELEV = 0.0095;
+  const STRUCT_MAX = 1.5, STRUCT_ELEV_WT = 3, VOL_HALF = 18, STRUCT_P = 1.3;
+  const CAL_GUARD_LO = 0.6, CAL_GUARD_HI = 1.6;
+  const DIFF_PROXY: Record<HikingDifficulty, number> = { 'Easy / flat': 330, 'Moderate': 1000, 'Hilly': 1500, 'Hard / steep': 2000, 'Very hard / mountain': 3300 };
+
+  if (type === 'Hiking') {
+    const massKg = p.bodyWeightKg + (p.packNum ?? 0) / 2.205;
+    const hasObjective = (p.milesNum ?? 0) > 0 && (p.elevationNum ?? 0) > 0;
+    const distMi = p.milesNum ?? 0;
+    const gainFt = hasObjective ? (p.elevationNum as number) : DIFF_PROXY[p.effectiveDifficulty];
+    const workKcal = massKg * (E_DIST * distMi * 1.609 + E_ELEV * gainFt * 0.3048);
+    const vol = distMi + STRUCT_ELEV_WT * (gainFt / 1000);
+    const x = Math.pow(vol / VOL_HALF, STRUCT_P);
+    const sm = 1 + STRUCT_MAX * (x / (1 + x));
+    const wRpe = hasObjective ? 0.02 : 0.04;
+    const intensMult = Math.max(hasObjective ? 0.90 : 0.80, Math.min(hasObjective ? 1.10 : 1.20, 1 + (p.intensity - 5) * wRpe));
+    const method = !hasObjective ? '3 (difficulty proxy)' : p.caloriesNum !== undefined ? '1 (calories + objective)' : '2 (objective, no calories)';
+    const energyBase = p.caloriesNum != null
+      ? Math.max(CAL_GUARD_LO * workKcal, Math.min(CAL_GUARD_HI * workKcal, p.caloriesNum))
+      : workKcal;
+
+    return (
+      <>
+        <InfoSection heading="Method">
+          <Text style={infoStyles.body}>{method}</Text>
+        </InfoSection>
+        <InfoSection heading="Energy base">
+          <Text style={infoStyles.body}>
+            {p.caloriesNum != null
+              ? `Watch calories: ${p.caloriesNum} kcal (guarded to ${Math.round(CAL_GUARD_LO * workKcal)}–${Math.round(CAL_GUARD_HI * workKcal)}) → `
+              : hasObjective
+                ? `Work-model (${massKg.toFixed(1)} kg × dist/elev) → `
+                : `Difficulty proxy ${gainFt} ft gain → `}
+            <Text style={infoStyles.bold}>{Math.round(energyBase)} kcal</Text>
+          </Text>
+        </InfoSection>
+        <InfoSection heading="Structural premium">
+          <Text style={infoStyles.body}>
+            {'vol = '}
+            <Text style={infoStyles.bold}>{vol.toFixed(1)}</Text>
+            {` (${distMi} mi + 3×${(gainFt / 1000).toFixed(2)} kft) → ×`}
+            <Text style={infoStyles.bold}>{sm.toFixed(2)}</Text>
+          </Text>
+        </InfoSection>
+        <InfoSection heading="Intensity modifier">
+          <Text style={infoStyles.body}>
+            {'RPE '}
+            <Text style={infoStyles.bold}>{p.intensity}</Text>
+            {' → ×'}
+            <Text style={infoStyles.bold}>{intensMult.toFixed(2)}</Text>
+          </Text>
+        </InfoSection>
+        <InfoSection heading="Result">
+          <Text style={infoStyles.body}>
+            {`${Math.round(energyBase)} × ${sm.toFixed(2)} × ${intensMult.toFixed(2)} = `}
+            <Text style={infoStyles.bold}>{p.loadScore}</Text>
+          </Text>
+        </InfoSection>
+      </>
+    );
+  }
+
+  // Generic formula summary for other types
+  const formulas: Record<string, string> = {
+    'Run': 'Calories (or MET × weight × hours) × subtype multiplier (0.90–1.30, capped 1.40).',
+    'BJJ': 'Calories (or duration × RPE × 0.85) × subtype multiplier (1.00–1.30).',
+    'Lift': 'MET × body weight × hours × (subtype base + RPE adjustment), capped 1.45.',
+    'Rock Climb': 'Calories (or MET × weight × hours) × subtype multiplier (1.00–1.35).',
+    'Sauna': 'Low MET × body weight × hours × 0.50.',
+    'Cold Plunge': 'Low MET × body weight × hours × 0.30.',
+    'Sauna + Cold Plunge': 'Low MET × body weight × hours × 0.50.',
+    'Mobility / Recovery': 'MET × body weight × hours × 1.00.',
+    'Rest': 'Always 0.',
+  };
+  return (
+    <>
+      <InfoSection heading={type}>
+        <Text style={infoStyles.body}>{formulas[type] ?? 'Standard calorie/MET model.'}</Text>
+      </InfoSection>
+      <InfoSection heading="Result">
+        <Text style={infoStyles.body}>
+          {'Load: '}
+          <Text style={infoStyles.bold}>{p.loadScore}</Text>
+        </Text>
+      </InfoSection>
+      <InfoSection heading="About load points">
+        <Text style={infoStyles.body}>Load points are relative training-stress units — not calories. They're calibrated so 4,000/week is a solid training week.</Text>
+      </InfoSection>
+    </>
+  );
 }
 
 /** Format a pace in decimal minutes-per-mile as M:SS. */
@@ -699,8 +889,21 @@ const styles = StyleSheet.create({
   previewRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
   previewLabel: { color: colors.textDim, fontSize: fontSize.md },
   previewValue: { color: colors.text, fontSize: fontSize.xl, fontWeight: '800' },
+  previewValueRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   previewMsg: { marginTop: spacing.sm, fontSize: fontSize.sm, fontWeight: '700' },
   previewNote: { marginTop: spacing.xs, fontSize: fontSize.xs, color: colors.textFaint, lineHeight: 15 },
+
+  labelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md, marginBottom: spacing.xs },
+  autoBadge: {
+    paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.sm,
+    backgroundColor: colors.primary + '33', borderWidth: 1, borderColor: colors.primary,
+  },
+  autoBadgeText: { color: colors.primary, fontSize: fontSize.xs, fontWeight: '800', textTransform: 'uppercase' },
+  pill: {
+    paddingHorizontal: spacing.md, paddingVertical: 8,
+    borderRadius: radius.pill, borderWidth: 1.5,
+  },
+  pillText: { fontSize: fontSize.sm, fontWeight: '700' },
 
   actions: { gap: spacing.sm, marginTop: spacing.md },
   saveWrap: { position: 'relative' },

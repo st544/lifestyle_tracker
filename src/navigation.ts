@@ -28,6 +28,7 @@ export type RootStackParamList = {
   JsonImport: undefined;
   Wellness: undefined;
   Readiness: undefined;
+  Strain: undefined;
   Nutrition: { date?: string } | undefined;
   RecipeBuilder: undefined;
 };

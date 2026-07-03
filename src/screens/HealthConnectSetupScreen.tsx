@@ -10,7 +10,7 @@ import {
   isAvailable, ensureInitialized, requestPermissions, getGrantedRecordTypes, openSettings,
   countRecentRecords,
 } from '../api/health-connect';
-import { syncHealthConnect } from '../api/health-connect-sync';
+import { syncHealthConnect, recomputeStrain } from '../api/health-connect-sync';
 import { Section, Card } from '../components/Section';
 import * as haptics from '../haptics';
 import { toast } from '../toast';
@@ -70,34 +70,32 @@ export default function HealthConnectSetupScreen() {
     setBusy(true);
     setStatus('Syncing…');
     try {
-      const r = await syncHealthConnect();
+      const r = await syncHealthConnect(true);
       const state = await getHealthConnectSyncState();
       setLastSynced(state.lastSyncedAt);
 
-      if (r.importedSessions === 0 && r.importedDailyLogs === 0) {
-        // 0 imported is ambiguous — diagnose WHY so it's actionable.
+      if (r.importedDailyLogs === 0 && r.strainDays === 0) {
         const diag = await countRecentRecords(30);
         if (diag.granted.length === 0) {
           const msg = 'No permissions granted — tap "Grant permissions", or grant manually via "Open Health Connect settings".';
           setStatus(msg);
           toast.warn('Health Connect: no permissions granted yet');
-        } else if (diag.hrv + diag.sleep + diag.exercise + diag.restingHr === 0) {
+        } else if (diag.hrv + diag.sleep + diag.restingHr === 0) {
           setStatus(
             `Permissions OK (${diag.granted.length} types). But Health Connect has NO data in the last 30 days — ` +
             `confirm Garmin Connect is writing to Health Connect (it only syncs NEW data going forward, ` +
-            `workouts after ~5–60 min, sleep/HRV next morning).`,
+            `sleep/HRV usually next morning).`,
           );
           toast.info('Health Connect is empty — check Garmin Connect → Health Connect');
         } else {
-          // Records exist but none were new/mappable (already-synced or unsupported types).
           setStatus(
             `Nothing new to import. Health Connect (30d): HRV ${diag.hrv}, sleep ${diag.sleep}, ` +
-            `workouts ${diag.exercise}, restingHR ${diag.restingHr} — all already synced or not a tracked type.`,
+            `restingHR ${diag.restingHr} — all already synced.`,
           );
           toast.info('Health Connect: nothing new to import');
         }
       } else {
-        const summary = `Imported ${r.importedSessions} sessions, ${r.importedDailyLogs} daily logs · skipped ${r.skipped}`;
+        const summary = `Imported ${r.importedDailyLogs} daily log${r.importedDailyLogs === 1 ? '' : 's'}, ${r.strainDays} strain day${r.strainDays === 1 ? '' : 's'} · skipped ${r.skipped}`;
         setStatus(summary);
         haptics.success();
         toast.success(summary);
@@ -105,6 +103,26 @@ export default function HealthConnectSetupScreen() {
     } catch (err: any) {
       haptics.error();
       const msg = err?.message ?? 'Sync failed';
+      setStatus(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onRecomputeStrain = async () => {
+    haptics.tap();
+    setBusy(true);
+    setStatus('Recomputing strain from last 90 days of HR data…');
+    try {
+      const written = await recomputeStrain(90);
+      const msg = `Strain recomputed: ${written} day${written === 1 ? '' : 's'} updated`;
+      setStatus(msg);
+      haptics.success();
+      toast.success(msg);
+    } catch (err: any) {
+      haptics.error();
+      const msg = err?.message ?? 'Recompute failed';
       setStatus(msg);
       toast.error(msg);
     } finally {
@@ -204,6 +222,10 @@ export default function HealthConnectSetupScreen() {
         <Pressable style={[styles.secondaryBtn, busy && { opacity: 0.5 }]} onPress={onSync} disabled={busy}>
           <Ionicons name="refresh" size={16} color={colors.text} />
           <Text style={styles.secondaryBtnText}>Sync now</Text>
+        </Pressable>
+        <Pressable style={[styles.secondaryBtn, busy && { opacity: 0.5 }]} onPress={onRecomputeStrain} disabled={busy}>
+          <Ionicons name="reload-circle-outline" size={16} color={colors.text} />
+          <Text style={styles.secondaryBtnText}>Recompute strain (last 90 days)</Text>
         </Pressable>
         <Pressable style={styles.secondaryBtn} onPress={() => { haptics.tap(); openSettings(); }}>
           <Ionicons name="open-outline" size={16} color={colors.text} />

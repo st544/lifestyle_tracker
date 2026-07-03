@@ -31,6 +31,7 @@ interface DayEntry {
   loadComp: number | null;
   hrvTrend: TrendDirection;
   sleepTrend: TrendDirection;
+  recoverySource: 'hrv' | 'restingHr' | null;
 }
 
 export default function ReadinessScreen() {
@@ -72,6 +73,7 @@ export default function ReadinessScreen() {
         loadComp: r.load,
         hrvTrend: r.hrvTrend,
         sleepTrend: r.sleepTrend,
+        recoverySource: r.recoverySource,
       });
     }
     return out;
@@ -126,9 +128,9 @@ export default function ReadinessScreen() {
           <View style={styles.heroBody}>
             <WellnessRing score={selected?.score ?? 0} size={120} stroke={11} />
             <View style={styles.heroStats}>
-              <StatLine label="HRV"   value={selected?.hrvComp}    trend={selected?.hrvTrend} />
-              <StatLine label="Sleep" value={selected?.sleepComp}  trend={selected?.sleepTrend} />
-              <StatLine label="Load"  value={selected?.loadComp}   trend="flat" />
+              <StatLine label={selected?.recoverySource === 'restingHr' ? 'Rest HR Rating' : 'HRV Rating'} value={selected?.hrvComp} trend={selected?.hrvTrend} />
+              <StatLine label="Sleep Rating" value={selected?.sleepComp}  trend={selected?.sleepTrend} />
+              <StatLine label="Load Rating"  value={selected?.loadComp}   trend="flat" />
             </View>
           </View>
           <Text style={[styles.verdict, { color: selectedBand.color }]}>
@@ -221,6 +223,7 @@ function StatLine({
         <Text style={[styles.statValue, value == null && { color: colors.textFaint }]}>
           {value == null ? '—' : Math.round(value)}
         </Text>
+        <Text style={styles.statMax}>/100</Text>
       </View>
     </View>
   );
@@ -243,8 +246,9 @@ const styles = StyleSheet.create({
   heroStats: { flex: 1, gap: 6 },
   statLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   statLabel: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '700' },
-  statRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  statRight: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
   statValue: { color: colors.text, fontSize: fontSize.md, fontWeight: '800', minWidth: 28, textAlign: 'right' },
+  statMax: { color: colors.textFaint, fontSize: fontSize.xs, fontWeight: '600' },
   verdict: { marginTop: spacing.xs, fontSize: fontSize.sm, fontWeight: '800', letterSpacing: 0.5 },
 
   rangeRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },

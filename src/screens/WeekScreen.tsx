@@ -17,6 +17,7 @@ import { weekRange, isInRange } from '../dates';
 import { Section, Card } from '../components/Section';
 import { LoadBar } from '../components/LoadBar';
 import { SessionCard } from '../components/SessionCard';
+import { InfoModal, InfoSection, infoStyles } from '../components/InfoModal';
 import * as haptics from '../haptics';
 import { RootStackParamList } from '../navigation';
 
@@ -33,6 +34,8 @@ export default function WeekScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [editTarget, setEditTarget] = useState(false);
   const [targetInput, setTargetInput] = useState('');
+  const [loadInfo, setLoadInfo] = useState(false);
+  const [acwrInfo, setAcwrInfo] = useState(false);
 
   // The "reference date" that determines which week is displayed.
   // Defaults to today; chevrons shift it ±7 days.
@@ -195,7 +198,12 @@ export default function WeekScreen() {
       )}
 
       <Card>
-        <Text style={[styles.zoneLabel, { color: zone.color }]}>{zone.label}</Text>
+        <View style={styles.cardHeaderRow}>
+          <Text style={[styles.zoneLabel, { color: zone.color }]}>{zone.label}</Text>
+          <Pressable onPress={() => { haptics.tap(); setLoadInfo(true); }} hitSlop={8}>
+            <Ionicons name="information-circle-outline" size={18} color={colors.textDim} />
+          </Pressable>
+        </View>
         <View style={{ height: spacing.sm }} />
         <LoadBar
           completedPercent={weekly.percentCompleted}
@@ -207,6 +215,9 @@ export default function WeekScreen() {
           <Totals label="Total" value={weekly.totalProjected} />
           <Totals label="Target" value={settings.defaultWeeklyTargetLoad} onPress={openTargetEditor} />
         </View>
+        <Text style={styles.loadFootnote}>
+          Load points — relative training-stress units (calorie/MET-based), not calories. Tap ⓘ to learn how they're calculated.
+        </Text>
       </Card>
 
       {/* 7-day averages (HRV, sleep, quality) */}
@@ -239,7 +250,12 @@ export default function WeekScreen() {
       {/* ACWR / Load form */}
       <Card>
         <View style={styles.formHeader}>
-          <Text style={styles.formTitle}>Load form (ACWR)</Text>
+          <View style={styles.formTitleRow}>
+            <Text style={styles.formTitle}>Load form (ACWR)</Text>
+            <Pressable onPress={() => { haptics.tap(); setAcwrInfo(true); }} hitSlop={8}>
+              <Ionicons name="information-circle-outline" size={17} color={colors.textDim} />
+            </Pressable>
+          </View>
           <Text style={[styles.formBand, { color: loadForm.bandColor }]}>{loadForm.bandLabel}</Text>
         </View>
         <View style={styles.formRow}>
@@ -403,6 +419,60 @@ export default function WeekScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <InfoModal
+        visible={loadInfo}
+        onClose={() => setLoadInfo(false)}
+        title="Weekly load & load points"
+        accent={zone.color}
+      >
+        <InfoSection>
+          A <Text style={infoStyles.bold}>load point</Text> is a relative training-stress unit — a
+          calorie/MET-equivalent estimate of how taxing a session was. It is NOT calories burned;
+          it's a single number for comparing days and weeks.
+        </InfoSection>
+        <InfoSection heading="How a session scores">
+          <Text style={infoStyles.body}>
+            <Text style={infoStyles.bold}>load = base energy equivalent × stress multiplier.</Text>{' '}
+            Active calories (when your watch provides them) or an activity-specific MET estimate
+            drive the base; intensity / RPE drives the multiplier.
+          </Text>
+        </InfoSection>
+        <InfoSection heading="The bar & totals">
+          Completed + Planned = Total (projected). The bar fills against your weekly Target
+          ({settings.defaultWeeklyTargetLoad} pts — tap it to change). The zone label
+          (Light → Overreaching) reflects the projected % of target.
+        </InfoSection>
+      </InfoModal>
+
+      <InfoModal
+        visible={acwrInfo}
+        onClose={() => setAcwrInfo(false)}
+        title="Load form (ACWR)"
+        accent={loadForm.bandColor}
+      >
+        <InfoSection>
+          <Text style={infoStyles.body}>
+            <Text style={infoStyles.bold}>ACWR</Text> = acute:chronic workload ratio — your recent
+            training load vs what you're accustomed to. It flags whether you're ramping up too
+            fast, holding steady, or detraining.
+          </Text>
+        </InfoSection>
+        <InfoSection heading="Acute & Chronic">
+          <Text style={infoStyles.body}>
+            <Text style={infoStyles.bold}>Acute</Text> = last 7 days of load points.{' '}
+            <Text style={infoStyles.bold}>Chronic</Text> = your ~28-day average per week (the
+            baseline your body has adapted to).
+          </Text>
+        </InfoSection>
+        <InfoSection heading="Ratio bands">
+          {'< 0.8 fresh / detrained · 0.8–1.3 optimal "sweet spot" · 1.3–1.5 high · 1.5–2.0 overreaching · > 2.0 spike (injury-risk).'}
+        </InfoSection>
+        <InfoSection heading="Adjusted ratio">
+          When HRV / sleep are below baseline, the acute load is nudged up before computing the
+          ratio — the same physical load feels heavier when you're under-recovered.
+        </InfoSection>
+      </InfoModal>
     </ScrollView>
   );
 }
@@ -484,6 +554,8 @@ const styles = StyleSheet.create({
   h1: { color: colors.text, fontSize: fontSize.xxl, fontWeight: '800', letterSpacing: -0.5 },
   dim: { color: colors.textDim, fontSize: fontSize.md },
   zoneLabel: { fontSize: fontSize.lg, fontWeight: '800' },
+  cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  loadFootnote: { color: colors.textFaint, fontSize: fontSize.xs, marginTop: spacing.md, lineHeight: 16 },
 
   // Week navigator
   navWrap: {
@@ -607,6 +679,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     marginBottom: spacing.sm,
   },
+  formTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   formTitle: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },
   formBand: { fontSize: fontSize.sm, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase' },
   formRow: {

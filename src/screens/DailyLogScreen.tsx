@@ -18,6 +18,8 @@ import { Section, Card } from '../components/Section';
 import { SupplementsRow } from '../components/SupplementsRow';
 import { WellnessRing } from '../components/WellnessRing';
 import { DurationInput } from '../components/DurationInput';
+import { InfoModal, InfoSection, infoStyles } from '../components/InfoModal';
+import { wellnessBand } from '../wellness';
 import * as haptics from '../haptics';
 import { RootStackParamList } from '../navigation';
 
@@ -36,9 +38,11 @@ export default function DailyLogScreen() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
 
   const [hrv, setHrv] = useState<string>('');
+  const [restingHr, setRestingHr] = useState<string>('');
   const [quality, setQuality] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [showDate, setShowDate] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
 
   const load = useCallback(async (d: string) => {
     const [l, all, ss, st] = await Promise.all([
@@ -49,6 +53,7 @@ export default function DailyLogScreen() {
     setSessions(ss);
     setSettings(st);
     setHrv(l?.hrv != null ? String(l.hrv) : '');
+    setRestingHr(l?.restingHr != null ? String(l.restingHr) : '');
     setQuality(l?.sleepQuality != null ? String(l.sleepQuality) : '');
     setNotes(l?.notes ?? '');
   }, []);
@@ -80,9 +85,33 @@ export default function DailyLogScreen() {
     nav.goBack();
   };
 
+  const wBand = wellness.score != null ? wellnessBand(wellness.score) : { color: colors.primary, label: 'No data' };
+
+  // Actual readings shown beneath each rating.
+  const hrvActual = wellness.hrvRaw != null
+    ? `${Math.round(wellness.hrvRaw)}ms${wellness.hrvBaseline ? ` · base ${Math.round(wellness.hrvBaseline)}ms` : ''}`
+    : 'no HRV logged';
+  const sleepActual = (wellness.sleepHoursRaw != null || wellness.sleepQualityRaw != null)
+    ? [
+        wellness.sleepHoursRaw != null ? `${wellness.sleepHoursRaw.toFixed(1)}h` : null,
+        wellness.sleepQualityRaw != null ? `Q${Math.round(wellness.sleepQualityRaw)}` : null,
+      ].filter(Boolean).join(' · ')
+    : 'no sleep logged';
+  const loadActual = wellness.loadAcwr != null
+    ? `ACWR ${wellness.loadAcwr.toFixed(2)}`
+    : 'no baseline yet';
+
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Section title="Daily log" subtitle={formatLong(date)}>
+      <Section
+        title="Daily log"
+        subtitle={formatLong(date)}
+        right={(
+          <Pressable onPress={() => { haptics.tap(); setInfoOpen(true); }} hitSlop={8}>
+            <Ionicons name="information-circle-outline" size={20} color={colors.textDim} />
+          </Pressable>
+        )}
+      >
         <Card>
           <View style={styles.dateRow}>
             <Pressable style={styles.dateBtn} onPress={() => setShowDate(true)}>
@@ -105,16 +134,49 @@ export default function DailyLogScreen() {
           <View style={styles.ringRow}>
             <WellnessRing score={wellness.score} size={120} stroke={11} />
             <View style={styles.breakdown}>
-              <BreakdownLine label="HRV" value={wellness.hrv} />
-              <BreakdownLine label="Sleep" value={wellness.sleep} />
-              <BreakdownLine label="Load balance" value={wellness.load} />
-              {wellness.hrvBaseline ? (
-                <Text style={styles.baseline}>14-day HRV baseline: {Math.round(wellness.hrvBaseline)}ms</Text>
-              ) : null}
+              <BreakdownLine label="HRV Rating" value={wellness.hrv} actual={hrvActual} />
+              <BreakdownLine label="Sleep Rating" value={wellness.sleep} actual={sleepActual} />
+              <BreakdownLine label="Load Rating" value={wellness.load} actual={loadActual} />
             </View>
           </View>
         </Card>
       </Section>
+
+      <InfoModal
+        visible={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        title="How wellness is scored"
+        accent={wBand.color}
+      >
+        <InfoSection>
+          A <Text style={infoStyles.bold}>0–100</Text> snapshot of today's recovery state. Each
+          input becomes its own 0–100 rating, then they're blended. The "rating" is an arbitrary
+          0–100 scale — not the raw HRV/sleep number, which is shown beneath each rating.
+        </InfoSection>
+        <InfoSection heading="Weighting">
+          <Text style={infoStyles.body}>
+            <Text style={infoStyles.bold}>HRV 40% · Sleep 40% · Load balance 20%.</Text> Missing
+            inputs drop out and the rest renormalize. With no HRV AND no sleep, there's no score
+            (load alone isn't "wellness").
+          </Text>
+        </InfoSection>
+        <InfoSection heading="HRV Rating">
+          Overnight HRV vs your rolling 14-day baseline. At or above baseline = 100; 25% below ≈ 50;
+          50%+ below = 0.
+        </InfoSection>
+        <InfoSection heading="Sleep Rating">
+          8–9h scores 100; 7h ≈ 85; under 7h is penalized; oversleeping mildly so. Blended 60/40
+          with your sleep-quality score.
+        </InfoSection>
+        <InfoSection heading="Load Rating">
+          From your ACWR (acute:chronic workload ratio). The 0.8–1.3 sweet spot = 100; being very
+          fresh dips slightly; overreaching / load spikes are penalized.
+        </InfoSection>
+        <InfoSection heading="Note">
+          This is distinct from <Text style={infoStyles.bold}>Training Readiness</Text>, which is
+          forward-looking and weighted differently. Strain is a separate, independent metric.
+        </InfoSection>
+      </InfoModal>
 
       <Section title="HRV & sleep">
         <Card>
@@ -129,6 +191,19 @@ export default function DailyLogScreen() {
             onBlur={() => {
               const n = parseFloat(hrv);
               onCommitField({ hrv: isNaN(n) ? undefined : n });
+            }}
+          />
+          <Text style={styles.label}>Resting HR (bpm)</Text>
+          <TextInput
+            style={styles.textInput}
+            placeholder="e.g. 52"
+            placeholderTextColor={colors.textFaint}
+            keyboardType="number-pad"
+            value={restingHr}
+            onChangeText={setRestingHr}
+            onBlur={() => {
+              const n = parseInt(restingHr, 10);
+              onCommitField({ restingHr: isNaN(n) ? undefined : n });
             }}
           />
           <Text style={styles.label}>Sleep duration</Text>
@@ -190,13 +265,19 @@ export default function DailyLogScreen() {
   );
 }
 
-function BreakdownLine({ label, value }: { label: string; value: number | null }) {
+function BreakdownLine({ label, value, actual }: { label: string; value: number | null; actual: string }) {
   return (
     <View style={styles.breakdownLine}>
-      <Text style={styles.breakdownLabel}>{label}</Text>
-      <Text style={[styles.breakdownValue, value == null && { color: colors.textFaint }]}>
-        {value == null ? '—' : Math.round(value)}
-      </Text>
+      <View style={styles.breakdownLeft}>
+        <Text style={styles.breakdownLabel}>{label}</Text>
+        <Text style={styles.breakdownActual}>{actual}</Text>
+      </View>
+      <View style={styles.breakdownRight}>
+        <Text style={[styles.breakdownValue, value == null && { color: colors.textFaint }]}>
+          {value == null ? '—' : Math.round(value)}
+        </Text>
+        <Text style={styles.breakdownMax}>/100</Text>
+      </View>
     </View>
   );
 }
@@ -214,11 +295,14 @@ const styles = StyleSheet.create({
   dateBtnText: { color: colors.text, fontWeight: '600' },
 
   ringRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
-  breakdown: { flex: 1, gap: 4 },
-  breakdownLine: { flexDirection: 'row', justifyContent: 'space-between' },
-  breakdownLabel: { color: colors.textDim, fontSize: fontSize.sm },
-  breakdownValue: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },
-  baseline: { color: colors.textFaint, fontSize: fontSize.xs, marginTop: spacing.xs },
+  breakdown: { flex: 1, gap: 8 },
+  breakdownLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  breakdownLeft: { flex: 1 },
+  breakdownLabel: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '700' },
+  breakdownActual: { color: colors.textFaint, fontSize: fontSize.xs, marginTop: 1 },
+  breakdownRight: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
+  breakdownValue: { color: colors.text, fontSize: fontSize.lg, fontWeight: '800' },
+  breakdownMax: { color: colors.textFaint, fontSize: fontSize.xs, fontWeight: '600' },
 
   label: {
     color: colors.textDim,

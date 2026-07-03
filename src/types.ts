@@ -55,6 +55,8 @@ export interface Session {
   hikingDifficulty?: HikingDifficulty;
   packWeightLbs?: number;
   trailName?: string;
+  // Step count (hiking). Stored for display; used as distance fallback only when miles is missing.
+  steps?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -150,6 +152,34 @@ export interface HealthConnectSyncState {
   syncedRecordIds: string[];
   /** Unix epoch MILLISECONDS of the most recently synced record's start time. */
   lastSyncedAt: number;
+}
+
+// --- Daily strain (all-day cardiovascular load, 0-21) -------------------
+// Independent of DailyLog / loadScore / readiness — computed from Health
+// Connect heart-rate data during sync; only the aggregate number is stored.
+
+export interface StrainDay {
+  date: string;     // YYYY-MM-DD
+  strain: number;   // 0-21
+  // Underlying daily HR summary the strain was derived from (optional — only
+  // present on records written by HC sync after this was added).
+  avgHr?: number;
+  maxHr?: number;
+  minHr?: number;
+  hrSampleCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * An activity the user permanently deleted. Its content fingerprint is
+ * remembered so Strava sync never re-imports a matching activity.
+ */
+export interface IgnoredActivity {
+  fingerprint: string;   // sessionFingerprint() of the deleted activity
+  date: string;          // YYYY-MM-DD (kept for optional display)
+  type: SessionType;
+  createdAt: string;
 }
 
 // --- Daily wellness / supplement log -----------------------------------

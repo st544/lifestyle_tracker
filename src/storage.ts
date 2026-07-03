@@ -3,7 +3,7 @@ import {
   Session, SessionInput, Template, Settings, DEFAULT_SETTINGS,
   DailyLog, WeeklyChecklist, DailyInsight,
   StravaTokens, StravaSyncState, HealthConnectSyncState,
-  FoodEntry, Recipe,
+  FoodEntry, Recipe, StrainDay, IgnoredActivity,
 } from './types';
 import { calculateLoadScore, calculateWeeklyLoad, WeeklyLoad } from './load';
 import { weekRange, isInRange, toDateString } from './dates';
@@ -18,6 +18,7 @@ const KEYS = {
   stravaTokens: 'training_strava_tokens',
   stravaSyncState: 'training_strava_sync_state',
   healthConnectSyncState: 'training_health_connect_sync_state',
+  strain: 'training_strain',
   // last-seen snapshots used to detect when we've crossed a milestone
   // since the user last opened a particular screen
   lastSeenStreaks: 'training_last_seen_streaks',
@@ -25,6 +26,8 @@ const KEYS = {
   // Nutrition
   foodEntries: 'training_food_entries',
   recipes: 'training_recipes',
+  // Fingerprints of permanently-deleted activities (Strava won't re-import them)
+  ignoredActivities: 'training_ignored_activities',
 };
 
 function uid(): string {
@@ -108,6 +111,57 @@ export async function updateSession(
 export async function deleteSession(id: string): Promise<void> {
   const existing = await getSessions();
   await saveSessions(existing.filter((s) => s.id !== id));
+}
+
+/**
+ * Content fingerprint for an activity — the "exact copy" identity used by Strava
+ * sync dedup AND the permanent-delete ignore list. Summary-derivable fields only
+ * (`startTime` disambiguates two same-day, same-duration activities). MUST stay
+ * in sync with how Strava-imported sessions are built, or dedup/ignore breaks.
+ */
+export function sessionFingerprint(
+  s: Pick<Session, 'date' | 'startTime' | 'type' | 'durationMinutes' | 'miles' | 'elevationGainFeet'>,
+): string {
+  return [s.date, s.startTime ?? '', s.type, s.durationMinutes, s.miles ?? '', s.elevationGainFeet ?? ''].join('|');
+}
+
+// --- Ignored activities (permanent delete) ---
+
+export async function getIgnoredActivities(): Promise<IgnoredActivity[]> {
+  const raw = await AsyncStorage.getItem(KEYS.ignoredActivities);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as IgnoredActivity[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
+export async function saveIgnoredActivities(list: IgnoredActivity[]): Promise<void> {
+  await AsyncStorage.setItem(KEYS.ignoredActivities, JSON.stringify(list));
+}
+
+/** Fingerprint set for fast lookup during Strava sync. */
+export async function getIgnoredFingerprints(): Promise<Set<string>> {
+  const list = await getIgnoredActivities();
+  return new Set(list.map((i) => i.fingerprint));
+}
+
+/**
+ * Delete a session AND remember its fingerprint so Strava sync will never
+ * re-import a matching activity (same date/time/type/duration/distance/elevation).
+ */
+export async function deleteSessionPermanently(id: string): Promise<void> {
+  const sessions = await getSessions();
+  const target = sessions.find((s) => s.id === id);
+  if (target) {
+    const fp = sessionFingerprint(target);
+    const ignored = await getIgnoredActivities();
+    if (!ignored.some((i) => i.fingerprint === fp)) {
+      ignored.push({ fingerprint: fp, date: target.date, type: target.type, createdAt: new Date().toISOString() });
+      await saveIgnoredActivities(ignored);
+    }
+  }
+  await saveSessions(sessions.filter((s) => s.id !== id));
 }
 
 export async function getSessionsForDate(date: string): Promise<Session[]> {
@@ -383,6 +437,48 @@ export async function saveHealthConnectSyncState(s: HealthConnectSyncState): Pro
   await AsyncStorage.setItem(KEYS.healthConnectSyncState, JSON.stringify(trimmed));
 }
 
+// --- Daily strain (independent metric; one record per date) -------------
+
+export async function getStrainDays(): Promise<StrainDay[]> {
+  const raw = await AsyncStorage.getItem(KEYS.strain);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as StrainDay[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
+export async function saveStrainDays(days: StrainDay[]): Promise<void> {
+  await AsyncStorage.setItem(KEYS.strain, JSON.stringify(days));
+}
+
+export async function getStrainForDate(date: string): Promise<number | undefined> {
+  const all = await getStrainDays();
+  return all.find((d) => d.date === date)?.strain;
+}
+
+/** Optional daily HR summary stored alongside strain. */
+export interface StrainHrSummary {
+  avgHr: number;
+  maxHr: number;
+  minHr: number;
+  hrSampleCount: number;
+}
+
+/** Upsert a day's strain (+ optional HR summary). Date-keyed + idempotent. */
+export async function upsertStrainDay(
+  date: string,
+  strain: number,
+  hr?: StrainHrSummary,
+): Promise<void> {
+  const all = await getStrainDays();
+  const idx = all.findIndex((d) => d.date === date);
+  const now = new Date().toISOString();
+  if (idx >= 0) all[idx] = { ...all[idx], strain, ...(hr ?? {}), updatedAt: now };
+  else all.push({ date, strain, ...(hr ?? {}), createdAt: now, updatedAt: now });
+  await saveStrainDays(all);
+}
+
 // --- Nutrition: food entries + recipes ---------------------------------
 
 export async function getFoodEntries(): Promise<FoodEntry[]> {
@@ -460,7 +556,7 @@ export async function deleteRecipe(id: string): Promise<void> {
 export async function exportAllAsJson(): Promise<string> {
   const [
     sessions, templates, dailyLogs, weeklyChecklists, dailyInsights, settings, syncState,
-    foodEntries, recipes,
+    foodEntries, recipes, strainDays, ignoredActivities,
   ] = await Promise.all([
     getSessions(),
     getTemplates(),
@@ -471,6 +567,8 @@ export async function exportAllAsJson(): Promise<string> {
     getStravaSyncState(),
     getFoodEntries(),
     getRecipes(),
+    getStrainDays(),
+    getIgnoredActivities(),
   ]);
   // Strip sensitive fields
   const {
@@ -487,6 +585,8 @@ export async function exportAllAsJson(): Promise<string> {
     dailyInsights,
     foodEntries,
     recipes,
+    strainDays,
+    ignoredActivities,
     settings: safeSettings,
     stravaSyncStateMeta: {
       syncedCount: syncState.syncedIds.length,
@@ -539,10 +639,11 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
 
   const [
     curSessions, curTemplates, curLogs, curChecklists, curInsights, curSettings,
-    curFood, curRecipes,
+    curFood, curRecipes, curStrain, curIgnored,
   ] = await Promise.all([
     getSessions(), getTemplates(), getDailyLogs(), getWeeklyChecklists(),
-    getDailyInsights(), getSettings(), getFoodEntries(), getRecipes(),
+    getDailyInsights(), getSettings(), getFoodEntries(), getRecipes(), getStrainDays(),
+    getIgnoredActivities(),
   ]);
 
   const nextSessions = mergeById(curSessions, data.sessions);
@@ -552,6 +653,8 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
   const nextLogs = mergeByKey<DailyLog>(curLogs, data.dailyLogs, (l) => l.date);
   const nextChecklists = mergeByKey<WeeklyChecklist>(curChecklists, data.weeklyChecklists, (c) => c.weekStart);
   const nextInsights = mergeByKey<DailyInsight>(curInsights, data.dailyInsights, (i) => i.date);
+  const nextStrain = mergeByKey<StrainDay>(curStrain, data.strainDays, (s) => s.date);
+  const nextIgnored = mergeByKey<IgnoredActivity>(curIgnored, data.ignoredActivities, (i) => i.fingerprint);
 
   await Promise.all([
     saveSessions(nextSessions),
@@ -561,6 +664,8 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
     saveDailyInsights(nextInsights),
     saveFoodEntries(nextFood),
     saveRecipes(nextRecipes),
+    saveStrainDays(nextStrain),
+    saveIgnoredActivities(nextIgnored),
   ]);
 
   if (data.settings && typeof data.settings === 'object') {
@@ -605,9 +710,10 @@ export async function migrateSleepQualityIfNeeded(): Promise<void> {
  * Current load-model version. Bump this whenever the per-activity load formulas
  * in `load.ts` change so historical `loadScore`s get recomputed onto the new
  * scale. v1 = initial calorie/MET model; v2 = hiking additive-bonus model,
- * expanded run types, lifting RPE adjustment.
+ * expanded run types, lifting RPE adjustment; v3 = hiking energy × progressive
+ * structural-premium model (multiplicative), distance+elevation driven.
  */
-export const CURRENT_LOAD_MODEL_VERSION = 2;
+export const CURRENT_LOAD_MODEL_VERSION = 3;
 
 /**
  * Recompute every session's `loadScore` under the current load model whenever

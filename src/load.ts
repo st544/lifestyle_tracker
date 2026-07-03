@@ -149,70 +149,53 @@ function climbMetAndMultiplier(subtype?: string): [number, number] {
   }
 }
 
-/** Hiking difficulty bonus (additive component of the impact multiplier). */
-function hikingDifficultyBonus(d?: HikingDifficulty): number {
-  switch (d) {
-    case 'Hilly':                  return 0.20;
-    case 'Hard / steep':           return 0.30;
-    case 'Very hard / mountain':   return 0.40;
-    case 'Moderate':               return 0.10;
-    case 'Easy / flat':
-    default:                       return 0.00;
-  }
+// --- Hiking load model (v3: energy × progressive structural premium) --------
+// Replaces the old additive-bonus model. See UPDATE.md §4 for full derivation.
+
+const E_DIST = 0.6;         // kcal/kg/km horizontal
+const E_ELEV = 0.0095;      // kcal/kg/m ascent (~25% climbing efficiency)
+const CAL_GUARD_LO = 0.6;
+const CAL_GUARD_HI = 1.6;
+const STRUCT_MAX = 1.5;
+const STRUCT_ELEV_WT = 3;   // 1,000 ft gain ≈ 3 mi structural equivalent
+const VOL_HALF = 18;        // vol at the half-premium point
+const STRUCT_P = 1.3;       // S-curve exponent
+
+/** Difficulty-implied elevation proxy for Method 3 (no real elevation). */
+const HIKE_DIFF_ELEV_PROXY: Record<HikingDifficulty, number> = {
+  'Easy / flat': 330, 'Moderate': 1000, 'Hilly': 1500, 'Hard / steep': 2000, 'Very hard / mountain': 3300,
+};
+
+function hikingEnergyKcal(massKg: number, distMi: number, gainFt: number): number {
+  return massKg * (E_DIST * distMi * 1.609 + E_ELEV * gainFt * 0.3048);
 }
 
-/** Elevation bonus from elevation-gain-per-mile (needs distance + elevation). */
-function hikingElevationBonus(miles?: number, elevationGainFeet?: number): number {
-  if (!miles || miles <= 0 || !elevationGainFeet || elevationGainFeet <= 0) return 0;
-  const perMile = elevationGainFeet / miles;
-  if (perMile >= 750) return 0.20;
-  if (perMile >= 500) return 0.15;
-  if (perMile >= 250) return 0.10;
-  if (perMile >= 100) return 0.05;
-  return 0.00;
-}
-
-/** Duration bonus by total hike length. */
-function hikingDurationBonus(durationMinutes: number): number {
-  const hours = durationMinutes / 60;
-  if (hours >= 6) return 0.15;
-  if (hours >= 4) return 0.10;
-  if (hours >= 2) return 0.05;
-  return 0.00;
-}
-
-/** Pack-weight bonus. */
-function hikingPackBonus(packWeightLbs?: number): number {
-  const w = packWeightLbs ?? 0;
-  if (w >= 25) return 0.10;
-  if (w >= 10) return 0.05;
-  return 0.00;
+function hikingStructuralMult(distMi: number, gainFt: number): number {
+  const vol = distMi + STRUCT_ELEV_WT * (gainFt / 1000);
+  const x = Math.pow(vol / VOL_HALF, STRUCT_P);
+  return 1 + STRUCT_MAX * (x / (1 + x));
 }
 
 /**
- * Hiking structural-fatigue multiplier — additive bonuses for difficulty,
- * elevation/mile, total duration, and pack weight. Starts at 1, capped at 1.75.
+ * Classify hiking difficulty from distance + elevation gain (two-axis model).
+ * Returns undefined when either metric is missing → caller falls back to manual.
+ * Exported so Strava sync and AddSessionScreen can use the same logic.
  */
-function hikeImpactMultiplier(s: LoadInput): number {
-  const mult =
-    1 +
-    hikingDifficultyBonus(s.hikingDifficulty) +
-    hikingElevationBonus(s.miles, s.elevationGainFeet) +
-    hikingDurationBonus(s.durationMinutes) +
-    hikingPackBonus(s.packWeightLbs);
-  return Math.min(1.75, mult);
-}
-
-/** Conservative MET estimate for a hike when active calories are unknown. */
-function hikingFallbackMet(d?: HikingDifficulty): number {
-  switch (d) {
-    case 'Easy / flat':            return 4.5;
-    case 'Hilly':                  return 7.0;
-    case 'Hard / steep':           return 8.0;
-    case 'Very hard / mountain':   return 9.0;
-    case 'Moderate':
-    default:                       return 6.0;
-  }
+export function classifyHikingDifficulty(
+  elevationGainFeet?: number,
+  miles?: number,
+): HikingDifficulty | undefined {
+  if (!elevationGainFeet || !miles || miles <= 0) return undefined;
+  const steep = elevationGainFeet / miles;
+  const V = elevationGainFeet / 1000 + Math.min(steep, 500) / 150;
+  const Dd = miles / 4;
+  const vertHard = V >= 3.0, distHard = Dd >= 2.5, distHuge = Dd >= 3.5;
+  const vertExtreme = V >= 5.5, distExtreme = Dd >= 5.5, steepExtreme = steep >= 375;
+  if ((vertHard && distHuge) || vertExtreme || distExtreme || steepExtreme) return 'Very hard / mountain';
+  if (vertHard || distHard) return 'Hard / steep';
+  if (V + Dd >= 4.5) return 'Hilly';
+  if (V + Dd >= 2.0) return 'Moderate';
+  return 'Easy / flat';
 }
 
 /** [MET, stressMultiplier] for the low-load recovery types. */
@@ -226,15 +209,9 @@ function recoveryMetAndMultiplier(type: SessionType): [number, number] {
   }
 }
 
-/**
- * Pack-weight adjustment added to the hiking difficulty multiplier:
- *   0-10 lb → +0 · 10-25 lb → +0.05 · 25+ lb → +0.10. Final multiplier capped at 1.35.
- */
-function packWeightBump(packWeightLbs?: number): number {
-  const w = packWeightLbs ?? 0;
-  if (w >= 25) return 0.10;
-  if (w >= 10) return 0.05;
-  return 0;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }
 
 // --- Core calculator -------------------------------------------------------
@@ -277,9 +254,22 @@ export function calculateLoadScore(
       return Math.round(base * mult);
     }
     case 'Hiking': {
-      // Active calories are the primary base; only estimate when missing.
-      const base = cals ?? Math.round(bw * hikingFallbackMet(s.hikingDifficulty) * durationHours);
-      return Math.round(base * hikeImpactMultiplier(s));
+      const massKg = bw + (s.packWeightLbs ?? 0) / 2.205;
+      const hasObjective = (s.miles ?? 0) > 0 && (s.elevationGainFeet ?? 0) > 0;
+      const distMi = s.miles ?? 0;
+      const gainFt = hasObjective
+        ? (s.elevationGainFeet as number)
+        : HIKE_DIFF_ELEV_PROXY[s.hikingDifficulty ?? 'Moderate'];
+      const dataPoor = !hasObjective;
+
+      const workKcal = hikingEnergyKcal(massKg, distMi, gainFt);
+      const energyBase = cals != null
+        ? clamp(cals, CAL_GUARD_LO * workKcal, CAL_GUARD_HI * workKcal)
+        : workKcal;
+      const wRpe = dataPoor ? 0.04 : 0.02;
+      const intensityMult = clamp(1 + (rpe - 5) * wRpe, dataPoor ? 0.80 : 0.90, dataPoor ? 1.20 : 1.10);
+
+      return Math.round(energyBase * hikingStructuralMult(distMi, gainFt) * intensityMult);
     }
     case 'Rest':
       return 0;

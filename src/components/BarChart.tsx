@@ -40,7 +40,9 @@ export function BarChart({
   const innerW = Math.max(0, w - padL - padR);
   const innerH = Math.max(0, height - padT - padB);
 
-  const max = Math.max(1, ...data.map((d) => d.value), target ?? 0);
+  // Scale y-axis to actual data only — don't let a high target inflate the axis.
+  // The target line is drawn only when it falls within the visible range.
+  const max = Math.max(1, ...data.map((d) => d.value));
   const niceMax = niceCeil(max);
 
   const allZero = data.every((d) => d.value === 0);
@@ -118,8 +120,8 @@ export function BarChart({
               );
             })}
 
-            {/* target line */}
-            {target && target > 0 && (
+            {/* target line — only when it fits within the data range */}
+            {target && target > 0 && target <= niceMax && (
               <Line
                 x1={padL} x2={padL + innerW}
                 y1={padT + innerH * (1 - target / niceMax)}
@@ -210,15 +212,10 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 function niceCeil(v: number): number {
   if (v <= 0) return 1;
-  const pow = Math.pow(10, Math.floor(Math.log10(v)));
-  const n = v / pow;
-  let nice;
-  if (n <= 1) nice = 1;
-  else if (n <= 2) nice = 2;
-  else if (n <= 2.5) nice = 2.5;
-  else if (n <= 5) nice = 5;
-  else nice = 10;
-  return nice * pow;
+  // Round up to 2 significant figures — at most ~10% overhead above actual max.
+  // Avoids the old coarse [1,2,5,10] steps that jump e.g. 10001→20000.
+  const magnitude = Math.pow(10, Math.floor(Math.log10(v)) - 1);
+  return Math.ceil(v / magnitude) * magnitude;
 }
 
 const styles = StyleSheet.create({

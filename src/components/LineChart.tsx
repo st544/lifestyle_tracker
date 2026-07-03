@@ -62,6 +62,10 @@ export function LineChart({
   const padB = 26;
   const innerW = Math.max(0, w - padL - padR);
   const innerH = Math.max(0, height - padT - padB);
+  // Headroom so a point at the axis max doesn't render its dot above the top
+  // gridline (which looks like it's escaping the chart).
+  const TOP_INSET = 6;
+  const plotH = Math.max(0, innerH - TOP_INSET);
 
   // Independent scale per axis
   const leftValues = series
@@ -82,7 +86,7 @@ export function LineChart({
   const yAt = (v: number, axis: 'left' | 'right' = 'left') => {
     const max = axis === 'right' ? rightMax : leftMax;
     if (max <= 0) return padT + innerH;
-    return padT + innerH * (1 - v / max);
+    return padT + TOP_INSET + plotH * (1 - v / max);
   };
 
   const handlePress = (e: any) => {
@@ -161,7 +165,7 @@ export function LineChart({
           <Svg width={w} height={height}>
             {/* Horizontal grid + left y-axis labels (0, mid, max) */}
             {[0, 0.5, 1].map((frac) => {
-              const y = padT + innerH * (1 - frac);
+              const y = padT + TOP_INSET + plotH * (1 - frac);
               const leftVal = leftMax * frac;
               return (
                 <G key={`grid-${frac}`}>

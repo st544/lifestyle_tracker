@@ -185,6 +185,21 @@ export interface StravaActivity {
   manual?: boolean;
 }
 
+/** Fetch a single activity by ID (detail endpoint — includes `calories`). */
+export async function getActivityById(
+  accessToken: string,
+  id: number,
+): Promise<StravaActivity> {
+  const res = await fetch(`${STRAVA_API_BASE}/activities/${id}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new StravaError(`Strava activity detail failed (${res.status}): ${text}`, res.status);
+  }
+  return res.json();
+}
+
 /** Fetch activities started after `afterUnixSeconds`, paginated. */
 export async function listActivitiesAfter(
   accessToken: string,

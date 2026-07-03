@@ -39,6 +39,7 @@ export interface ParseResult {
 export interface ColumnMapping {
   date?: string;
   hrv?: string;
+  restingHr?: string;
   sleepHours?: string;
   sleepMinutes?: string;
   sleepQuality?: string;
@@ -49,6 +50,7 @@ export interface ColumnMapping {
 const CANDIDATE_HEADERS: Record<keyof Omit<ColumnMapping, 'supplements'>, RegExp[]> = {
   date:         [/^date$/i, /^day$/i, /^timestamp$/i, /^start.?date$/i],
   hrv:          [/^hrv$/i, /^heart.?rate.?variability$/i, /^rmssd$/i, /^hrv.?ms$/i, /^overnight.?hrv$/i],
+  restingHr:    [/^resting.?hr$/i, /^rhr$/i, /^resting.?heart.?rate$/i, /^resting.?bpm$/i],
   sleepHours:   [/^sleep.?hours$/i, /^sleep.?duration.?h(ours)?$/i, /^hours.?slept$/i, /^sleep$/i, /^total.?sleep$/i],
   sleepMinutes: [/^sleep.?minutes$/i, /^sleep.?duration.?m(in(utes)?)?$/i],
   sleepQuality: [/^sleep.?quality$/i, /^quality$/i, /^sleep.?score$/i],
@@ -193,6 +195,11 @@ export function parseCsv(text: string): ParseResult {
       if (v != null && v > 0) patch.hrv = v;
     }
 
+    if (mapping.restingHr) {
+      const v = parseNumeric(raw[mapping.restingHr]);
+      if (v != null && v > 0) patch.restingHr = Math.round(v);
+    }
+
     // Sleep — accept either decimal hours, or split hours+minutes columns
     if (mapping.sleepHours) {
       const hVal = parseNumeric(raw[mapping.sleepHours]);
@@ -231,6 +238,7 @@ export function parseCsv(text: string): ParseResult {
     // Sanity check — must have at least ONE field other than date
     const usable =
       patch.hrv != null ||
+      patch.restingHr != null ||
       patch.sleepHours != null ||
       patch.sleepQuality != null ||
       Object.values(patch.supplements ?? {}).some((v) => v !== undefined);

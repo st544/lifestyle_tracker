@@ -7,7 +7,9 @@
  *                 training load acting as a smaller modifier.
  *
  * Weighting (per user request):
- *     0.50 * hrvTrend   — biggest signal; uses 14-day baseline
+ *     0.50 * recovery   — biggest signal. HRV vs 14-day baseline (+3-day trend)
+ *                         when present; ELSE falls back to resting HR vs its own
+ *                         baseline. HRV wins if both are logged.
  *     0.35 * sleepTrend — second; uses last 3 nights vs ideal 8h
  *     0.15 * loadBalance — small; mostly penalizes overreaching
  *
@@ -15,7 +17,7 @@
  */
 
 import { DailyLog, Session } from './types';
-import { rollingHrvBaseline } from './hrv';
+import { rollingHrvBaseline, rollingRestingHrBaseline } from './hrv';
 import { calculateWeeklyLoad } from './load';
 import {
   weekRange, isInRange, parseDateString, toDateString,
@@ -25,18 +27,25 @@ import { subDays } from 'date-fns';
 export interface ReadinessBreakdown {
   /** Composite 0-100. */
   score: number;
-  /** Component scores (null if input missing). */
+  /** Recovery component score (from HRV or, fallback, resting HR). null if neither logged. */
   hrv: number | null;
   sleep: number | null;
   load: number | null;
-  /** Trend direction indicators for UI display ("↑", "↓", "→"). */
+  /** Trend direction indicators for UI display ("↑", "↓", "→"). For the
+   *  recovery component these read as RECOVERY direction (up = improving). */
   hrvTrend: TrendDirection;
   sleepTrend: TrendDirection;
   loadTrend: TrendDirection;
-  /** Supporting context. */
+  /** Which signal filled the recovery slot, so the UI can label it. */
+  recoverySource: 'hrv' | 'restingHr' | null;
+  /** Supporting context. `hrvBaseline` holds the baseline of whichever source was used (ms for HRV, bpm for RHR). */
   hrvBaseline?: number;
   sleepAvg3d?: number;
   weeklyLoadPercent?: number;
+  /** Raw readings behind each rating, for display alongside the 0-100 scores. */
+  recoveryRaw?: number;        // today's HRV (ms) or resting HR (bpm)
+  sleepQualityAvg3d?: number;  // mean sleep-quality (0-100) over last 3 nights
+  weeklyLoadAbsolute?: number; // projected weekly loadScore total
 }
 
 export type TrendDirection = 'up' | 'down' | 'flat' | 'unknown';
@@ -78,13 +87,45 @@ function hrvTrendScore(
 }
 
 /**
+ * Resting-HR recovery component (HRV fallback). Lower RHR vs baseline = better
+ * recovery; elevated = worse (a few bpm above baseline meaningfully drops it).
+ * Trend is reported as RECOVERY direction (RHR falling → 'up'/improving).
+ */
+function restingHrScore(
+  todayRhr: number | undefined,
+  baseline: number | undefined,
+  recent3: number[],
+): { score: number | null; trend: TrendDirection } {
+  if (!todayRhr || todayRhr <= 0) return { score: null, trend: 'unknown' };
+  if (!baseline || baseline <= 0) {
+    // No baseline yet — coarse fitness map (lower is better): 40→100 … 80→44.
+    const raw = clamp(100 - (todayRhr - 40) * 1.4, 0, 100);
+    return { score: raw, trend: 'unknown' };
+  }
+
+  const delta = (todayRhr - baseline) / baseline; // + = elevated = worse
+  const base = clamp(85 - delta * 100 * 4.5, 0, 100); // ~ -4.5 pts per +1% RHR
+
+  let trend: TrendDirection = 'flat';
+  let trendAdj = 0;
+  if (recent3.length >= 2) {
+    const mean3 = recent3.reduce((a, b) => a + b, 0) / recent3.length;
+    const trendRatio = mean3 / baseline;
+    if (trendRatio > 1.04) { trend = 'down'; trendAdj = -8; }  // RHR rising → recovery worsening
+    else if (trendRatio < 0.96) { trend = 'up'; trendAdj = 5; } // RHR falling → improving
+  }
+
+  return { score: clamp(base + trendAdj, 0, 100), trend };
+}
+
+/**
  * Sleep-trend component: uses last 3 nights' average hours and quality.
  * One bad night isn't crushing; two in a row is.
  */
 function sleepTrendScore(
   hoursSeq: number[],
   qualitySeq: number[],
-): { score: number | null; trend: TrendDirection; avg3?: number } {
+): { score: number | null; trend: TrendDirection; avg3?: number; qualityAvg3?: number } {
   if (hoursSeq.length === 0 && qualitySeq.length === 0) {
     return { score: null, trend: 'unknown' };
   }
@@ -100,8 +141,10 @@ function sleepTrendScore(
   }
 
   let qualityScore: number | null = null;
+  let qualityAvg3: number | undefined;
   if (qualitySeq.length > 0) {
     const avgQ = qualitySeq.reduce((a, b) => a + b, 0) / qualitySeq.length;
+    qualityAvg3 = avgQ;
     qualityScore = Math.min(100, Math.max(0, avgQ));
   }
 
@@ -119,7 +162,7 @@ function sleepTrendScore(
     else if (earlier - last > 0.5) trend = 'down';
   }
 
-  return { score: combined, trend, avg3 };
+  return { score: combined, trend, avg3, qualityAvg3 };
 }
 
 /** Load balance — penalizes over-reaching, slight penalty for severe under-training. */
@@ -146,15 +189,36 @@ export function calculateReadiness(
 ): ReadinessBreakdown {
   const today = dailyLogs.find((l) => l.date === date);
 
-  // HRV baseline + recent 3 days
-  const baseline = rollingHrvBaseline(dailyLogs, date);
   const recent3Dates = [1, 2, 3].map((n) =>
     toDateString(subDays(parseDateString(date), n)),
   );
-  const recent3Hrv = recent3Dates
-    .map((d) => dailyLogs.find((l) => l.date === d)?.hrv)
-    .filter((v): v is number => typeof v === 'number' && v > 0);
-  const hrv = hrvTrendScore(today?.hrv, baseline, recent3Hrv);
+
+  // Recovery component — prefer HRV, fall back to resting HR.
+  let recovery: { score: number | null; trend: TrendDirection };
+  let recoverySource: 'hrv' | 'restingHr' | null;
+  let baseline: number | undefined;
+  let recoveryRaw: number | undefined;
+  if (today?.hrv != null && today.hrv > 0) {
+    baseline = rollingHrvBaseline(dailyLogs, date);
+    const recent3Hrv = recent3Dates
+      .map((d) => dailyLogs.find((l) => l.date === d)?.hrv)
+      .filter((v): v is number => typeof v === 'number' && v > 0);
+    recovery = hrvTrendScore(today.hrv, baseline, recent3Hrv);
+    recoverySource = 'hrv';
+    recoveryRaw = today.hrv;
+  } else if (today?.restingHr != null && today.restingHr > 0) {
+    baseline = rollingRestingHrBaseline(dailyLogs, date);
+    const recent3Rhr = recent3Dates
+      .map((d) => dailyLogs.find((l) => l.date === d)?.restingHr)
+      .filter((v): v is number => typeof v === 'number' && v > 0);
+    recovery = restingHrScore(today.restingHr, baseline, recent3Rhr);
+    recoverySource = 'restingHr';
+    recoveryRaw = today.restingHr;
+  } else {
+    recovery = { score: null, trend: 'unknown' };
+    recoverySource = null;
+  }
+  const hrv = recovery;
 
   // Sleep: last 3 nights (including today's log if present)
   const last3Dates = [0, 1, 2].map((n) =>
@@ -199,9 +263,13 @@ export function calculateReadiness(
     hrvTrend: hrv.trend,
     sleepTrend: sleep.trend,
     loadTrend: load.trend,
+    recoverySource,
     hrvBaseline: baseline,
     sleepAvg3d: sleep.avg3,
     weeklyLoadPercent: weekly.percentProjected,
+    recoveryRaw,
+    sleepQualityAvg3d: sleep.qualityAvg3,
+    weeklyLoadAbsolute: weekly.totalProjected,
   };
 }
 

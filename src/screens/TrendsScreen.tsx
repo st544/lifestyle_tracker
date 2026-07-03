@@ -5,9 +5,10 @@ import { addDays, format, subWeeks } from 'date-fns';
 
 import { colors, spacing, fontSize, radius, typeColors, zelda } from '../theme';
 import {
-  Session, SessionType, Settings, DEFAULT_SETTINGS, DailyLog,
+  Session, SessionType, Settings, DEFAULT_SETTINGS, DailyLog, StrainDay,
 } from '../types';
-import { getSessions, getSettings, getDailyLogs } from '../storage';
+import { getSessions, getSettings, getDailyLogs, getStrainDays } from '../storage';
+import { strainBand } from '../strain';
 import { calculateWeeklyLoad, isRecoveryType } from '../load';
 import { calculateWellness } from '../wellness';
 import { weekRange, isInRange, toDateString, parseDateString } from '../dates';
@@ -35,6 +36,7 @@ export default function TrendsScreen() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
+  const [strainDays, setStrainDays] = useState<StrainDay[]>([]);
   const [range, setRange] = useState<Range>(12);
 
   // Line-chart view controls
@@ -44,12 +46,13 @@ export default function TrendsScreen() {
   const [showQuality, setShowQuality] = useState(false);
 
   const load = useCallback(async () => {
-    const [s, st, logs] = await Promise.all([
-      getSessions(), getSettings(), getDailyLogs(),
+    const [s, st, logs, strain] = await Promise.all([
+      getSessions(), getSettings(), getDailyLogs(), getStrainDays(),
     ]);
     setSessions(s);
     setSettings(st);
     setDailyLogs(logs);
+    setStrainDays(strain);
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -94,6 +97,21 @@ export default function TrendsScreen() {
   const sessionsData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.sessions }));
   const workoutMinData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.workoutMinutes }));
   const milesData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.miles }));
+
+  // Weekly-average strain (all-day cardiovascular load, 0-21), aligned to the
+  // same week labels as the other charts.
+  const strainWeekly: BarPoint[] = useMemo(() => {
+    return weekly.map((w) => {
+      const start = parseDateString(w.startStr);
+      let sum = 0, n = 0;
+      for (let i = 0; i < 7; i++) {
+        const d = toDateString(addDays(start, i));
+        const sd = strainDays.find((x) => x.date === d);
+        if (sd && sd.strain > 0) { sum += sd.strain; n += 1; }
+      }
+      return { label: w.label, value: n ? +(sum / n).toFixed(1) : 0 };
+    });
+  }, [weekly, strainDays]);
 
   // Per-activity weekly counts (BJJ, Lift, Run, Climb)
   const perType = (t: SessionType): BarPoint[] =>
@@ -232,7 +250,7 @@ export default function TrendsScreen() {
         <View style={{ gap: spacing.md }}>
           <BarChart
             title="Weekly load"
-            subtitle="loadScore per week"
+            subtitle="Training load points per week"
             data={loadData}
             target={settings.defaultWeeklyTargetLoad}
             color={colors.primary}
@@ -257,6 +275,14 @@ export default function TrendsScreen() {
             color={typeColors.Run}
             format={(v) => v.toFixed(1)}
             emptyMessage="Add miles to Run sessions to see this chart fill in."
+          />
+          <BarChart
+            title="Strain (weekly avg)"
+            subtitle="All-day cardio load, 0-21 · from Health Connect HR"
+            data={strainWeekly}
+            color={strainBand(14).color}
+            format={(v) => v.toFixed(1)}
+            emptyMessage="No strain yet — needs continuous HR from Garmin → Health Connect."
           />
         </View>
       </Section>

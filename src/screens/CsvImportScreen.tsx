@@ -93,6 +93,7 @@ export default function CsvImportScreen() {
   const mappingLines: string[] = parsed ? [
     parsed.mapping.date         && `date         ← ${parsed.mapping.date}`,
     parsed.mapping.hrv          && `hrv          ← ${parsed.mapping.hrv}`,
+    parsed.mapping.restingHr    && `resting hr   ← ${parsed.mapping.restingHr}`,
     parsed.mapping.sleepHours   && `sleep hours  ← ${parsed.mapping.sleepHours}`,
     parsed.mapping.sleepMinutes && `sleep mins   ← ${parsed.mapping.sleepMinutes}`,
     parsed.mapping.sleepQuality && `sleep qual   ← ${parsed.mapping.sleepQuality}`,
@@ -119,7 +120,7 @@ export default function CsvImportScreen() {
             multiline
             value={text}
             onChangeText={setText}
-            placeholder={'date,hrv,sleep_hours,sleep_quality,creatine,greens\n2026-05-20,55,7.5,82,1,1\n2026-05-21,62,8,90,1,0'}
+            placeholder={'date,hrv,resting_hr,sleep_hours,sleep_quality,creatine,greens\n2026-05-20,55,52,7.5,82,1,1\n2026-05-21,62,50,8,90,1,0'}
             placeholderTextColor={colors.textFaint}
             autoCapitalize="none"
             autoCorrect={false}
@@ -152,6 +153,7 @@ export default function CsvImportScreen() {
                       ? row.error
                       : [
                           row.patch?.hrv != null ? `hrv ${row.patch.hrv}` : null,
+                          row.patch?.restingHr != null ? `rhr ${row.patch.restingHr}` : null,
                           row.patch?.sleepHours != null ? `sleep ${row.patch.sleepHours.toFixed(1)}h` : null,
                           row.patch?.sleepQuality != null ? `q${row.patch.sleepQuality}` : null,
                           Object.entries(row.patch?.supplements ?? {})
