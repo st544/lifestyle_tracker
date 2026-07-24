@@ -17,6 +17,7 @@ import { weekRange, isInRange } from '../dates';
 import { Section, Card } from '../components/Section';
 import { LoadBar } from '../components/LoadBar';
 import { SessionCard } from '../components/SessionCard';
+import { AcwrCard } from '../components/AcwrCard';
 import { InfoModal, InfoSection, infoStyles } from '../components/InfoModal';
 import * as haptics from '../haptics';
 import { RootStackParamList } from '../navigation';
@@ -35,7 +36,6 @@ export default function WeekScreen() {
   const [editTarget, setEditTarget] = useState(false);
   const [targetInput, setTargetInput] = useState('');
   const [loadInfo, setLoadInfo] = useState(false);
-  const [acwrInfo, setAcwrInfo] = useState(false);
 
   // The "reference date" that determines which week is displayed.
   // Defaults to today; chevrons shift it ±7 days.
@@ -138,6 +138,12 @@ export default function WeekScreen() {
   const loadForm = useMemo(
     () => calculateLoadForm(sessions, dailyLogs, displayedWeek.end),
     [sessions, dailyLogs, displayedWeek.end],
+  );
+  // Second, ALWAYS-rolling reading: acute = last 7 days from today,
+  // regardless of which week is displayed above.
+  const loadFormToday = useMemo(
+    () => calculateLoadForm(sessions, dailyLogs, new Date()),
+    [sessions, dailyLogs],
   );
 
   const completed = weekSessions.filter((s) => s.status === 'Completed' || s.status === 'Partial');
@@ -247,40 +253,11 @@ export default function WeekScreen() {
         </Text>
       </Card>
 
-      {/* ACWR / Load form */}
-      <Card>
-        <View style={styles.formHeader}>
-          <View style={styles.formTitleRow}>
-            <Text style={styles.formTitle}>Load form (ACWR)</Text>
-            <Pressable onPress={() => { haptics.tap(); setAcwrInfo(true); }} hitSlop={8}>
-              <Ionicons name="information-circle-outline" size={17} color={colors.textDim} />
-            </Pressable>
-          </View>
-          <Text style={[styles.formBand, { color: loadForm.bandColor }]}>{loadForm.bandLabel}</Text>
-        </View>
-        <View style={styles.formRow}>
-          <FormStat label="Acute (7d)" value={loadForm.acuteLoad} />
-          <FormStat label="Chronic (avg)" value={loadForm.chronicLoad} />
-          <FormStat
-            label="Ratio"
-            value={loadForm.ratio > 0 ? loadForm.ratio.toFixed(2) : '—'}
-          />
-          {loadForm.recoveryPenaltyPct > 0 && (
-            <FormStat
-              label="Adjusted"
-              value={loadForm.adjustedRatio.toFixed(2)}
-            />
-          )}
-        </View>
-        <Text style={[styles.formVerdict, { color: loadForm.bandColor }]}>
-          {loadForm.verdict}
-        </Text>
-        {loadForm.recoveryPenaltyPct > 0 && (
-          <Text style={styles.formFootnote}>
-            +{loadForm.recoveryPenaltyPct}% recovery penalty: HRV / sleep below baseline this week.
-          </Text>
-        )}
-      </Card>
+      {/* ACWR / Load form — as-of the displayed week's end */}
+      <AcwrCard loadForm={loadForm} title={`Load form (ACWR) — ${weekLabel.toLowerCase()}`} />
+
+      {/* ACWR / Load form — always the rolling last-7-days reading through today */}
+      <AcwrCard loadForm={loadFormToday} title="Load form (ACWR) — last 7 days" />
 
       <Card style={styles.mealPrepCard}>
         <View style={styles.mealPrepRow}>
@@ -445,34 +422,6 @@ export default function WeekScreen() {
         </InfoSection>
       </InfoModal>
 
-      <InfoModal
-        visible={acwrInfo}
-        onClose={() => setAcwrInfo(false)}
-        title="Load form (ACWR)"
-        accent={loadForm.bandColor}
-      >
-        <InfoSection>
-          <Text style={infoStyles.body}>
-            <Text style={infoStyles.bold}>ACWR</Text> = acute:chronic workload ratio — your recent
-            training load vs what you're accustomed to. It flags whether you're ramping up too
-            fast, holding steady, or detraining.
-          </Text>
-        </InfoSection>
-        <InfoSection heading="Acute & Chronic">
-          <Text style={infoStyles.body}>
-            <Text style={infoStyles.bold}>Acute</Text> = last 7 days of load points.{' '}
-            <Text style={infoStyles.bold}>Chronic</Text> = your ~28-day average per week (the
-            baseline your body has adapted to).
-          </Text>
-        </InfoSection>
-        <InfoSection heading="Ratio bands">
-          {'< 0.8 fresh / detrained · 0.8–1.3 optimal "sweet spot" · 1.3–1.5 high · 1.5–2.0 overreaching · > 2.0 spike (injury-risk).'}
-        </InfoSection>
-        <InfoSection heading="Adjusted ratio">
-          When HRV / sleep are below baseline, the acute load is nudged up before computing the
-          ratio — the same physical load feels heavier when you're under-recovered.
-        </InfoSection>
-      </InfoModal>
     </ScrollView>
   );
 }
@@ -490,15 +439,6 @@ function AvgStat({
         </View>
         <Text style={styles.avgLabel}>{label}</Text>
       </View>
-    </View>
-  );
-}
-
-function FormStat({ label, value }: { label: string; value: number | string }) {
-  return (
-    <View style={styles.formStat}>
-      <Text style={styles.formStatVal}>{value}</Text>
-      <Text style={styles.formStatLbl}>{label}</Text>
     </View>
   );
 }
@@ -674,21 +614,4 @@ const styles = StyleSheet.create({
   avgUnit: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '600' },
   avgLabel: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2, letterSpacing: 0.4 },
   avgsFootnote: { color: colors.textFaint, fontSize: fontSize.xs, marginTop: spacing.sm, textAlign: 'center' },
-
-  formHeader: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    marginBottom: spacing.sm,
-  },
-  formTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  formTitle: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },
-  formBand: { fontSize: fontSize.sm, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase' },
-  formRow: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    marginTop: spacing.xs, marginBottom: spacing.sm,
-  },
-  formStat: { alignItems: 'center', minWidth: 60 },
-  formStatVal: { color: colors.text, fontSize: fontSize.lg, fontWeight: '800' },
-  formStatLbl: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2, letterSpacing: 0.4 },
-  formVerdict: { fontSize: fontSize.sm, fontWeight: '700', marginTop: spacing.xs },
-  formFootnote: { color: colors.textFaint, fontSize: fontSize.xs, marginTop: spacing.xs },
 });

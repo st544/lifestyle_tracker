@@ -15,7 +15,6 @@ import {
 } from '../dates';
 import { calculateWellness } from '../wellness';
 import { Section, Card } from '../components/Section';
-import { SupplementsRow } from '../components/SupplementsRow';
 import { WellnessRing } from '../components/WellnessRing';
 import { DurationInput } from '../components/DurationInput';
 import { InfoModal, InfoSection, infoStyles } from '../components/InfoModal';
@@ -174,7 +173,7 @@ export default function DailyLogScreen() {
         </InfoSection>
         <InfoSection heading="Note">
           This is distinct from <Text style={infoStyles.bold}>Training Readiness</Text>, which is
-          forward-looking and weighted differently. Strain is a separate, independent metric.
+          forward-looking and weighted differently.
         </InfoSection>
       </InfoModal>
 
@@ -227,17 +226,6 @@ export default function DailyLogScreen() {
                 sleepQuality: isNaN(n) ? undefined : Math.max(1, Math.min(100, n)),
               });
             }}
-          />
-        </Card>
-      </Section>
-
-      <Section title="Supplements taken">
-        <Card>
-          <SupplementsRow
-            values={log?.supplements ?? {}}
-            onToggle={(k, next) => onCommitField({
-              supplements: { ...(log?.supplements ?? {}), [k]: next },
-            })}
           />
         </Card>
       </Section>

@@ -1,246 +1,140 @@
 # Training Calendar
 
-A mobile-first, Expo Go–compatible training calendar built with React Native + TypeScript. Plan and log BJJ, lifts, runs, climbing, hiking, sauna, cold plunge, and rest — and see your weekly training load at a glance.
+A personal training tracker for one athlete: a **React Native (Expo) Android app** as the primary client, a **companion web dashboard** (Vite + React), and a **tiny Cloudflare Worker** that syncs them. Plan and log BJJ, lifts, runs, climbing, hiking, sauna, cold plunge, mobility, and rest — and see training load, readiness, and wellness at a glance.
 
-No backend. No accounts. Everything is persisted locally with AsyncStorage. Includes a lightweight calorie/macro tracker (USDA FoodData Central search + reusable recipes) to complement the calories you burn training.
+The phone is **local-first** (AsyncStorage, fully functional offline) and stays the source of truth. The optional backend is a single-blob sync mailbox, not a server — no accounts, no database, no third-party data processors.
 
-Training load uses a unified **calorie/MET-equivalent** model (`loadScore = baseEnergyEquivalent × stressMultiplier`) — active calories when your watch provides them, activity-specific estimates otherwise. See [CONTEXT.md](./CONTEXT.md) ("Load math") for the full spec.
+> **Docs map:** this README is the tour. [CONTEXT.md](./CONTEXT.md) is the engineering cheat sheet (stack, file map, storage keys, the full load/readiness/wellness math). DESIGN.md covers style/animation principles.
 
 ---
 
-## 1. Run it on your phone (Expo Go)
+## 1. Run the mobile app
 
-Requirements:
-- Node 18+ and npm
-- Expo Go installed on your phone (App Store / Play Store)
-- Phone and computer on the same Wi-Fi
+The app no longer has any native modules — Health Connect (its one native dependency) has been removed, so plain `npx expo start` in Expo Go may work again. This is **unverified on-device** as of the latest update; the dev-client build path below still works and remains the documented fallback.
+
+Requirements: Node 18+, an Expo account (for EAS builds), an Android phone.
 
 ```bash
-# from the project root (this folder)
 npm install
-npx expo start
+
+# One-time: build + install the dev client (cloud build, no local Android SDK needed —
+# install via the EAS build URL/QR on the phone)
+eas build --profile development --platform android
+
+# Day-to-day: JS hot-reloads over Metro
+npx expo start --dev-client
 ```
 
-When Metro starts, scan the QR code with Expo Go (Android) or the iOS Camera (iOS).
+For a standalone build (JS bundled in, no Metro): `eas build --profile preview --platform android`. Rebuilds are only needed for **native** changes; everything JS hot-reloads. Each fresh install has a clean AsyncStorage sandbox — re-enter API keys and use **Settings → Restore from JSON** to bring history over.
 
-If the version-compatibility doctor complains about pinned versions, align them with:
+---
+
+## 2. Run the web dashboard
 
 ```bash
-npx expo install --fix
+npm run web:dev     # Vite dev server for web/ (its own npm project — run `npm install` in web/ once)
+npm run web:build   # production build
 ```
 
-That's it — no native build needed.
+Load data either way:
+- **File drop** — export from the phone (Settings → Export all data as JSON) and drop the file on the page.
+- **Cloud sync** — click the gear icon in the header, enter your worker URL + token; the dashboard auto-pulls on every visit afterward.
+
+Four views: **Dashboard** (readiness + wellness cards with day steppers, full "This Week" mirror), **Year** (12-month wellness heatmap with hover tooltip + day drill-in panel), **Trends** (weekly load, HRV, sleep, miles), **Sessions** (sortable/filterable table, CSV export). Sessions and daily logs can be **created and edited on the web** — changes push to the worker and arrive on the phone on its next app-open. The web never deletes anything; deletion happens on the phone only.
+
+The web app imports the phone's own pure math modules directly (`load.ts`, `readiness.ts`, `wellness.ts`, …), so **scores match the phone by construction**.
 
 ---
 
-## 2. Project plan / what's included
+## 3. Deploy the sync worker (optional, enables cloud sync)
 
-Four primary tabs, plus a few modal screens:
+`worker/` is a Cloudflare Worker + KV namespace holding one JSON blob (the phone's export payload) behind a bearer token, with `rev` + `If-Match` compare-and-swap. To deploy:
 
-| Screen        | What you do there                                                  |
-|---------------|--------------------------------------------------------------------|
-| Today         | Hero date, smart message, weekly load bar, quick-add, today's list |
-| Calendar      | Month view with colored dots per session type; tap a day → detail  |
-| Add           | Big tiles per type, "Plan a session", and saved templates          |
-| This Week     | Completed vs planned load, counts by type, full week's sessions    |
-| Day Detail    | All sessions for one day; planned → completed / skip / move / edit |
-| Add Session   | One-screen form with activity-specific fields (RPE, distance, calories, hiking difficulty/elevation/pack, etc.) + live load preview |
-| Backfill Week | Last 7 days, one tap = one default session (catch up fast)         |
-| Nutrition     | Daily calorie/macro log via USDA food search + reusable recipes (Food button on Today) |
+```bash
+cd worker
+npm install
+npx wrangler kv namespace create STORE   # paste the returned id into wrangler.toml
+npx wrangler secret put SYNC_TOKEN       # choose a private token — never commit it
+npx wrangler deploy                      # note the *.workers.dev URL it prints
+```
 
-Design principles baked in:
-- Most sessions log in under 30 seconds via quick-add or templates.
-- Planned sessions are **updated** to Completed (no duplicates).
-- Live load preview while editing: shows this session's load score and what the week becomes.
-- All required fields stay required (date, type, duration, status); everything else optional.
+Then enter the URL + token on the phone (Settings → Cloud sync, enable + "Push now") and in the web app's gear panel. Local testing without deploying: `npx wrangler dev`.
+
+**Sync model:** the phone pushes full snapshots (debounced, on app open/foreground + manual). Both phone and web merge the remote blob before overwriting it (last-write-wins by `updatedAt`), and a resurrection guard (`cloudLastPushedAt`) ensures records deleted on the phone stay deleted. No CRDTs, no per-record API, no realtime — single user, two devices.
 
 ---
 
-## 3. File / folder structure
+## 4. What's on the phone
+
+| Screen | What you do there |
+|---|---|
+| Today | Hero date, training-readiness card (ring + HRV/sleep/load ratings + today's read), rolling-7-day ACWR card, daily log row (wellness ring), AI insight card, quick-add, today's sessions (tap a planned session to open the same holographic detail panel as Calendar), week summary, nutrition panel |
+| Calendar | Month view with session-type dots + wellness-tinted days, streak chips, milestone celebrations |
+| Add | Tiles per type, "Plan a session", saved templates |
+| This Week | Load bar vs target, completed/planned totals, 7-day averages, two ACWR (load form) cards — as-of-week-end and rolling-last-7-days, activity minutes/miles, meal-prep checklist, counts by type |
+| Trends | 4–26-week charts: weekly load, acute/chronic load (ACWR), sessions, minutes, miles, per-activity, wellness |
+| Add Session | One-screen form with activity-specific fields (RPE, distance, elevation, calories, hiking difficulty auto-classified from distance+elevation, pack weight) + live load preview with a ⓘ breakdown |
+| Day Detail / Backfill | Per-day sessions with quick-add; one-tap catch-up for the last 7 days |
+| Daily Log | HRV, sleep hours/quality, resting HR, notes — drives wellness/readiness |
+| Wellness / Readiness | Drill-in screens with history charts and rule-based insights |
+| Nutrition / Recipe Builder | Daily calorie + macro log via USDA food search, reusable recipes, goal + burned-calorie context |
+| Settings | Week start, HR bounds, body weight, intervals.icu, CSV import, JSON export/restore, cloud sync, API keys |
+
+### Integrations
+
+- **intervals.icu** — the app's sole automatic sync source: activities AND wellness (HRV, resting HR, sleep hours, sleep quality) auto-import on app open (throttled to at most once every 15 minutes; "Sync now" in Settings forces an immediate sync). One-time setup: free intervals.icu account → connect Garmin → paste your personal API key into Settings. First sync pulls your **full intervals.icu history**. intervals.icu is **ground truth for all four biometrics** (its value overwrites the daily log) and, for activities, **replace-on-sync**: an import replaces a matching manual, planned, or Strava-era session — so you can plan a run to see its projected load and have it become the real Garmin activity once it syncs — while leaving a prior import you've *hand-edited* untouched. RPE is derived from HR zones; run subtypes from pace; a permanently-deleted session is never re-imported. (Replaced Strava — paywalled June 2026 — and Health Connect biometrics, both fully removed.)
+- **Anthropic API** — one Claude call per day builds a training recommendation for tomorrow from your last 14 days (bring your own key; cached, never more than one call per target date).
+- **USDA FoodData Central** — food search for the nutrition log (free key).
+
+All keys are entered in-app, stored locally, and **stripped from exports and the sync blob**.
+
+---
+
+## 5. The three numbers
+
+Full formulas live in [CONTEXT.md](./CONTEXT.md) — treat that as the spec. In brief:
+
+- **Load** (per session) — a calorie/MET-equivalent model: `loadScore = baseEnergyEquivalent × stressMultiplier`, using real active calories when the watch provides them. Hiking uses a v3 energy × progressive-structural-premium model driven by distance + elevation + pack mass (an epic 25 mi / 4,200 ft day ≈ 6,700 pts; a short flat walk ≈ 300). The stress multiplier is RPE-adjusted for every RPE-aware type — Rock Climb, and (model v5) **Run and BJJ**, whose RPE is derived from heart-rate zones at import, so a zone-5 interval run no longer scores like an easy jog. Weekly target defaults to 4,000 pts. Zones: 0–40% Light · 40–70% Moderate · 70–90% Productive · 90–110% High · 110%+ Overreaching.
+- **Wellness** (0–100, today) — 40% HRV vs your 14-day baseline + 40% sleep (hours + quality) + 20% load balance (from ACWR). No HRV *and* no sleep logged → no score (deliberately).
+- **Readiness** (0–100, forward-looking) — 50% recovery (HRV trend, falling back to resting HR) + 35% sleep (last 3 nights, slope-aware) + 15% load. The Today hero card.
+
+Plus **ACWR** (acute:chronic workload ratio, 7d vs 28d) with an HRV/sleep-aware recovery adjustment — bands from Fresh (<0.8) to Spike (>2.0).
+
+> ⚠️ If you change any per-activity formula in `src/load.ts`, bump `CURRENT_LOAD_MODEL_VERSION` in `src/storage.ts` so historical sessions recompute onto the new scale.
+
+---
+
+## 6. Repo layout
 
 ```
 .
-├── App.tsx                       # Navigation root (tabs + modal stack)
-├── app.json                      # Expo config
-├── babel.config.js
-├── tsconfig.json
-├── package.json
-└── src/
-    ├── types.ts                  # Session, Template, Settings, enums
-    ├── theme.ts                  # Colors, typeColors, typeIcons, spacing, radius
-    ├── defaults.ts               # Per-type defaults (duration, RPE, subtypes, locations)
-    ├── dates.ts                  # date-fns helpers: weekRange, todayString, formatters
-    ├── load.ts                   # calculateLoadScore, calculateWeeklyLoad, getLoadZone
-    ├── messages.ts               # generateSmartMessage, projectedMessage
-    ├── storage.ts                # AsyncStorage CRUD + seed templates
-    ├── navigation.ts             # Param-list types for navigators
-    ├── components/
-    │   ├── Pill.tsx              # Chip-style selectable pill
-    │   ├── LoadBar.tsx           # Completed + projected bar with target marker
-    │   ├── QuickAddBar.tsx       # Horizontal scroll of quick-add buttons
-    │   ├── SessionCard.tsx       # Session row (color bar, meta, status)
-    │   └── Section.tsx           # Section + Card layout primitives
-    └── screens/
-        ├── TodayScreen.tsx
-        ├── CalendarScreen.tsx
-        ├── DayDetailScreen.tsx
-        ├── AddTabScreen.tsx
-        ├── AddSessionScreen.tsx
-        ├── WeekScreen.tsx
-        └── BackfillScreen.tsx
+├── App.tsx                # Navigation root (tabs + modal stack), foreground sync triggers
+├── src/
+│   ├── types.ts / theme.ts / defaults.ts / dates.ts / navigation.ts
+│   ├── load.ts / load-form.ts / wellness.ts / readiness.ts / hrv.ts / rpe.ts
+│   │                      # ← the shared pure math (RN-free; consumed read-only by web/)
+│   ├── merge.ts           # cloud-sync reconciliation (LWW + resurrection guard), shared with web/
+│   ├── storage.ts         # AsyncStorage CRUD, export/import JSON, migrations
+│   ├── api/               # intervals-icu(-sync), activity-map, cloud-sync, anthropic, insights, usda
+│   ├── components/        # cards (incl. AcwrCard), charts, rings, animations (see CONTEXT.md for the full list)
+│   └── screens/           # Today, Calendar, Week, Trends, Add, Settings, setup + drill-in modals
+├── web/                   # Vite + React dashboard (own package.json; imports src/* via @app alias)
+├── worker/                # Cloudflare Worker + KV sync mailbox (own package.json; wrangler)
+├── scripts/
+│   ├── check-pure-core.mjs  # guards that the shared modules stay RN/expo-free
+│   └── merge.test.ts        # unit tests for the sync merge logic
+├── metro.config.js        # keeps Metro out of web/ and worker/
+└── CONTEXT.md · DESIGN.md
 ```
 
----
-
-## 4. Data types
-
-See `src/types.ts`. Summary:
-
-```ts
-type SessionType =
-  | 'BJJ' | 'Lift' | 'Run' | 'Rock Climb' | 'Hiking'
-  | 'Sauna' | 'Cold Plunge' | 'Sauna + Cold Plunge'
-  | 'Rest' | 'Mobility / Recovery';
-
-type SessionStatus = 'Planned' | 'Completed' | 'Skipped' | 'Moved' | 'Partial';
-
-interface Session {
-  id: string;
-  date: string;            // YYYY-MM-DD (local)  REQUIRED
-  type: SessionType;       //                     REQUIRED
-  durationMinutes: number; //                     REQUIRED
-  status: SessionStatus;   //                     REQUIRED
-
-  startTime?: string;      // HH:mm
-  endTime?: string;
-  subtype?: string;
-  intensity?: number;      // 0–10 (RPE)
-  location?: string;
-  notes?: string;
-  loadScore?: number;
-  saunaMinutes?: number;
-  coldPlungeMinutes?: number;
-  miles?: number;              // distance — Run AND Hiking
-  activeCalories?: number;     // preferred load base when known
-  elevationGainFeet?: number;  // Hiking
-  hikingDifficulty?: HikingDifficulty;
-  packWeightLbs?: number;      // Hiking
-  trailName?: string;          // Hiking
-
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface Template {
-  id: string; name: string; type: SessionType;
-  subtype?: string; durationMinutes: number; intensity?: number;
-  location?: string; startTime?: string; notes?: string; createdAt: string;
-}
-
-interface Settings {
-  defaultWeeklyTargetLoad: number;
-  weekStartsOn: 'monday' | 'sunday';
-  bodyWeightKg?: number;   // MET-based calorie fallbacks (default 80)
-  // …plus goals, heart-rate bounds, Strava creds, Anthropic key
-}
-```
+`npm run check:core` verifies the pure-core invariant; `npx tsc --noEmit` at the root typechecks the mobile app only (web and worker have their own).
 
 ---
 
-## 5. Load calculation
+## 7. Customization knobs
 
-`src/load.ts` implements a unified **calorie/MET-equivalent** model (the old `duration × intensity × typeMultiplier` model has been replaced):
-
-```
-loadScore = baseEnergyEquivalent × stressMultiplier
-```
-
-`baseEnergyEquivalent` is actual **active calories** when known (`session.activeCalories`). When not known, it's an activity-specific calorie-equivalent estimate (`round(bodyWeightKg × MET × hours)` for Run/Lift/Climb/Hiking; `duration × RPE × 0.85` for BJJ). `calculateLoadScore(input, bodyWeightKg?)` takes the user's body weight (`Settings.bodyWeightKg`, default 80) for the MET fallbacks. Distance, pace, and elevation are stored/displayed as context only — never added directly to load.
-
-Multipliers (per subtype/difficulty):
-
-| Activity | Multiplier |
-|---|---|
-| BJJ | Technique only 1.00 · Normal class 1.10 · Hard sparring 1.20 · Open mat 1.20 · Competition class 1.30 |
-| **Run** (cap 1.40) | Easy/Zone 2 0.90 · Long easy run 1.00 · Tempo 1.10 · Intervals 1.20 · Race/time trial 1.30 · Trail run 1.10 · Hilly run 1.15 · Downhill-heavy run 1.20 |
-| **Lift** (cap 1.45) | base by type (Maintenance/easy 1.05 · Normal 1.15 · Heavy upper 1.20 · Heavy lower 1.30 · Heavy full body 1.25 · Circuit 1.10 · Kettlebell 1.15) **+ per-RPE adj** (1 −0.12 … 6 0 · 7 +0.05 · 8 +0.08 · 9 +0.12 · 10 +0.16) |
-| Rock Climb | Casual 1.00 · Top rope/moderate 1.05 · Bouldering 1.20 · Hard bouldering 1.30 · Limit 1.35 |
-| **Hiking** (cap 1.75) | `1 + difficultyBonus + elevationBonus + durationBonus + packBonus` — difficulty (flat 0 → mountain 0.40), elevation/mile (<100 ft/mi 0 → >750 0.20), duration (<2h 0 → 6h+ 0.15), pack (0–10 lb 0 → 25+ 0.10) |
-| Recovery | Sauna/Sauna+Cold 0.50 · Cold Plunge 0.30 · Mobility 1.00 · Rest 0 |
-
-Legacy subtype names (`Normal Class`, `Zone 2`, `Long Run`, `Top Rope`, …) still map correctly so older stored sessions keep calculating.
-
-Required session fields remain `date`, `type`, `durationMinutes`, and `status`. Everything else stays optional and activity-specific so quick entry remains fast.
-
-Weekly target defaults to **4000** (you may want to re-tune it in Goals now that the load scale changed). Zones:
-
-| Percent of target | Zone                  |
-|-------------------|-----------------------|
-| 0–40%             | Light week            |
-| 40–70%            | Moderate              |
-| 70–90%            | Productive            |
-| 90–110%           | High but acceptable   |
-| 110%+             | Overreaching          |
-
-`calculateWeeklyLoad(sessions, target)` returns `{ completedLoad, plannedLoad, totalProjected, percentCompleted, percentProjected, sessionsCompleted, sessionsPlanned, byType }`.
-
----
-
-## 6. Persistence (AsyncStorage)
-
-`src/storage.ts` exports the helpers you spec'd:
-
-- `getSessions()`, `saveSessions(arr)`
-- `addSession(input)`, `updateSession(id, patch)`, `deleteSession(id)`
-- `getSessionsForDate(date)`, `getSessionsForWeek(reference)`
-- `calculateProjectedWeeklyLoad(reference)`
-- `getTemplates()`, `addTemplate(input)`, `deleteTemplate(id)`
-- `getSettings()`, `saveSettings(s)`
-- `seedDefaultsIfEmpty()` — drops in Princeton BJJ Tuesday / Logic BJJ / Morning Lift / Zone 2 Run / Sauna + Cold Plunge on first run
-
-Keys used:
-- `training_sessions`
-- `training_templates`
-- `training_settings`
-
-`updateSession` automatically recomputes `loadScore` (using `Settings.bodyWeightKg`) when any load-relevant field changes — type / subtype / duration / intensity / activeCalories / hikingDifficulty / packWeightLbs — so the load is always consistent.
-
----
-
-## 7. Useful interactions
-
-- **Quick-add** (Today, Day Detail, Backfill, Add tab) — one tap creates a session with that type's defaults pre-filled.
-- **Planned → Completed** — on Today, planned sessions show "Mark completed" inline. In Day Detail, long-press / tap a planned session for Mark Completed / Edit / Skip / Move / Delete. The original record is updated; no duplicate is created.
-- **Calendar tap-to-add** — tap any day → Day Detail → quick-add or custom.
-- **Backfill mode** — `Today → Backfill` button → last 7 days each with quick-add buttons.
-- **Save as template** — from any session edit screen (iOS will prompt for a name; Android will get a future "Templates" screen).
-- **Live load preview** — the Add Session form recomputes load + projected weekly % as you change duration / intensity / type.
-
----
-
-## 8. Customization knobs
-
-- **Weekly target**: change `defaultWeeklyTargetLoad` in `src/types.ts` (`DEFAULT_SETTINGS`) or persist via `saveSettings`.
-- **Defaults per type**: `src/defaults.ts` (`TYPE_DEFAULTS`).
-- **Colors**: `src/theme.ts` (`typeColors`, `colors`).
-- **Smart messages**: `src/messages.ts` (`generateSmartMessage`).
-- **Multipliers / zones**: `src/load.ts` (`getTypeMultiplier`, `getLoadZone`).
-
----
-
-## 9. Common questions the app answers
-
-- *What did I train this week?* → Week tab → "Completed".
-- *What am I planning?* → Week tab → "Planned"; Today tab → "Planned today".
-- *How much load am I under?* → Today + Week, with bar + zone.
-- *Is another session reasonable?* → Add Session shows "X% projected · Light/Moderate/High addition" live as you tweak.
-- *Which days did I do BJJ/Lift/Run/Climb/Sauna/Plunge?* → Calendar tab, colored dots; tap a day for detail.
-
----
-
-## 10. Next steps you might want later
-
-- Migrate AsyncStorage → SQLite via `expo-sqlite` if the dataset grows beyond a few hundred sessions.
-- Settings screen for editing weekly target and `weekStartsOn`.
-- Drag-and-drop a planned session to a different day on the calendar.
-- Optional Supabase sync (out of scope for v1, but the storage layer is a thin abstraction).
+- **Weekly target + per-activity goals**: Goals screen in-app (persisted in Settings).
+- **Defaults per type** (duration, RPE, subtypes): `src/defaults.ts`.
+- **Colors / type icons**: `src/theme.ts` (the web reads the same palette via CSS variables).
+- **Smart messages**: `src/messages.ts`.
+- **Load multipliers / zones**: `src/load.ts` — enumerated in CONTEXT.md; treat as spec and remember the model-version bump.

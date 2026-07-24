@@ -1,0 +1,153 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis,
+  CartesianGrid, Tooltip, ReferenceLine,
+} from 'recharts';
+import { useStore } from '../data/StoreContext';
+import { calculateWeeklyLoad } from '@app/load';
+import { rollingHrvBaseline } from '@app/hrv';
+import { toDateString, weekRange, subDays } from '@app/dates';
+import { colors, zelda, typeColors } from '@app/theme';
+
+const RANGE_OPTIONS = [12, 26, 52] as const;
+type RangeWeeks = (typeof RANGE_OPTIONS)[number];
+
+interface WeeklyPoint {
+  label: string;
+  load: number;
+  miles: number;
+}
+interface DailyPoint {
+  label: string;
+  hrv: number | null;
+  sleepHours: number | null;
+}
+
+const TOOLTIP_STYLE = { background: colors.surface, border: `1px solid ${colors.border}`, color: colors.text };
+const AXIS_TICK = { fill: colors.textDim, fontSize: 11 };
+const AXIS_TICK_SM = { fill: colors.textDim, fontSize: 10 };
+
+export function Trends() {
+  const { store } = useStore();
+  const [rangeWeeks, setRangeWeeks] = useState<RangeWeeks>(12);
+
+  const weeklyData = useMemo<WeeklyPoint[]>(() => {
+    if (!store) return [];
+    const settings = store.settings;
+    const now = new Date();
+    const out: WeeklyPoint[] = [];
+    for (let i = rangeWeeks - 1; i >= 0; i--) {
+      const ref = subDays(now, i * 7);
+      const { startStr, endStr, start } = weekRange(ref, settings.weekStartsOn);
+      const weekSessions = store.sessions.filter((s) => s.date >= startStr && s.date <= endStr);
+      const weekly = calculateWeeklyLoad(weekSessions, settings.defaultWeeklyTargetLoad, settings.bodyWeightKg);
+      out.push({
+        label: `${start.getMonth() + 1}/${start.getDate()}`,
+        load: weekly.completedLoad,
+        miles: +(weekly.milesRun + weekly.milesHiked).toFixed(1),
+      });
+    }
+    return out;
+  }, [store, rangeWeeks]);
+
+  const dailyData = useMemo<DailyPoint[]>(() => {
+    if (!store) return [];
+    const days = rangeWeeks * 7;
+    const now = new Date();
+    const logsByDate = new Map(store.dailyLogs.map((l) => [l.date, l]));
+    const out: DailyPoint[] = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const d = subDays(now, i);
+      const dateStr = toDateString(d);
+      const log = logsByDate.get(dateStr);
+      out.push({
+        label: `${d.getMonth() + 1}/${d.getDate()}`,
+        hrv: log?.hrv ?? null,
+        sleepHours: log?.sleepHours ?? null,
+      });
+    }
+    return out;
+  }, [store, rangeWeeks]);
+
+  if (!store) return null;
+  const target = store.settings.defaultWeeklyTargetLoad;
+  const hrvBaseline = rollingHrvBaseline(store.dailyLogs, toDateString(new Date()));
+
+  return (
+    <div className="trends">
+      <div className="trends__range">
+        {RANGE_OPTIONS.map((w) => (
+          <button
+            key={w}
+            className={`btn btn--pill ${rangeWeeks === w ? 'btn--active' : ''}`}
+            onClick={() => setRangeWeeks(w)}
+          >
+            {w}w
+          </button>
+        ))}
+      </div>
+
+      <ChartCard title="Weekly load" subtitle={`Load points per week · target ${target} (dashed)`}>
+        <ResponsiveContainer width="100%" height={220}>
+          <BarChart data={weeklyData}>
+            <CartesianGrid stroke={colors.border} vertical={false} />
+            <XAxis dataKey="label" stroke={colors.textFaint} tick={AXIS_TICK} />
+            <YAxis stroke={colors.textFaint} tick={AXIS_TICK} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            <ReferenceLine y={target} stroke={colors.warn} strokeDasharray="6 4" />
+            <Bar dataKey="load" fill={colors.primary} radius={[3, 3, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
+      <ChartCard title="HRV" subtitle={hrvBaseline ? `Baseline ${Math.round(hrvBaseline)} ms` : 'No baseline yet'}>
+        <ResponsiveContainer width="100%" height={200}>
+          <LineChart data={dailyData}>
+            <CartesianGrid stroke={colors.border} vertical={false} />
+            <XAxis dataKey="label" stroke={colors.textFaint} tick={AXIS_TICK_SM} interval="preserveStartEnd" />
+            <YAxis stroke={colors.textFaint} tick={AXIS_TICK} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            {hrvBaseline ? <ReferenceLine y={hrvBaseline} stroke={colors.warn} strokeDasharray="6 4" /> : null}
+            <Line type="monotone" dataKey="hrv" stroke={zelda.skyTeal} dot={false} connectNulls={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
+      <ChartCard title="Sleep duration" subtitle="Hours per night">
+        <ResponsiveContainer width="100%" height={200}>
+          <BarChart data={dailyData}>
+            <CartesianGrid stroke={colors.border} vertical={false} />
+            <XAxis dataKey="label" stroke={colors.textFaint} tick={AXIS_TICK_SM} interval="preserveStartEnd" />
+            <YAxis stroke={colors.textFaint} tick={AXIS_TICK} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            <Bar dataKey="sleepHours" fill={zelda.rupeeBlue} radius={[3, 3, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
+      <ChartCard title="Miles per week" subtitle="Run + Hiking">
+        <ResponsiveContainer width="100%" height={200}>
+          <BarChart data={weeklyData}>
+            <CartesianGrid stroke={colors.border} vertical={false} />
+            <XAxis dataKey="label" stroke={colors.textFaint} tick={AXIS_TICK} />
+            <YAxis stroke={colors.textFaint} tick={AXIS_TICK} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            <Bar dataKey="miles" fill={typeColors.Run} radius={[3, 3, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </ChartCard>
+    </div>
+  );
+}
+
+function ChartCard({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
+  return (
+    <div className="chart-card">
+      <div className="chart-card__header">
+        <h3>{title}</h3>
+        {subtitle && <p>{subtitle}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}

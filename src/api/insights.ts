@@ -1,6 +1,6 @@
 import { format, addDays } from 'date-fns';
 import {
-  DailyInsight, DailyLog, Session, Settings, SUPPLEMENTS, InsightFocus,
+  DailyInsight, DailyLog, Session, Settings, InsightFocus,
 } from '../types';
 import { lastNDays, parseDateString, toDateString, weekRange, isInRange } from '../dates';
 import { calculateWeeklyLoad } from '../load';
@@ -18,7 +18,7 @@ const SYSTEM_PROMPT = `You are a thoughtful, evidence-based training coach for a
 
 You are given the past 14 days of:
 - Training sessions (type, subtype/difficulty, duration, intensity RPE 0-10, distance, elevation, active calories, load score, status). Load is a calorie/MET-equivalent score: active calories (or an estimate) × an activity stress multiplier — not raw RPE×duration.
-- Daily wellness logs (HRV in ms, sleep hours, sleep quality 0-100, supplements taken)
+- Daily wellness logs (HRV in ms, sleep hours, sleep quality 0-100)
 - Weekly training load relative to a configurable target
 
 Your job: produce ONE specific, actionable recommendation for TOMORROW.
@@ -68,10 +68,6 @@ function buildContext({ sessions, dailyLogs, settings, today }: BuildContextArgs
 
     const parts: string[] = [];
     if (log) {
-      const supplements = SUPPLEMENTS
-        .filter((s) => log.supplements?.[s.key])
-        .map((s) => s.label)
-        .join(',') || 'none';
       const wellness = calculateWellness(
         d, log, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
       );
@@ -79,7 +75,6 @@ function buildContext({ sessions, dailyLogs, settings, today }: BuildContextArgs
       if (typeof log.hrv === 'number')           bits.push(`HRV ${log.hrv}`);
       if (typeof log.sleepHours === 'number')    bits.push(`sleep ${log.sleepHours}h`);
       if (typeof log.sleepQuality === 'number')  bits.push(`q${log.sleepQuality}/100`);
-      bits.push(`supps:${supplements}`);
       if (wellness.score != null) bits.push(`wellness ${wellness.score}/100`);
       parts.push(`  daily: ${bits.join(' · ')}`);
     }

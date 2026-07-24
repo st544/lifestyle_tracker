@@ -53,14 +53,14 @@ export function SessionCard({ session, onPress, compact }: Props) {
         <View style={styles.row}>
           <View style={styles.titleRow}>
             <Ionicons name={typeIcons[session.type] as any} color={color} size={18} />
-            <Text style={styles.title}>{session.type}</Text>
+            <Text style={styles.title} numberOfLines={1}>{session.type}</Text>
             {session.subtype ? (
-              <Text style={styles.subtype}>· {session.subtype}</Text>
+              <Text style={styles.subtype} numberOfLines={1}>· {session.subtype}</Text>
             ) : session.type === 'Hiking' && session.hikingDifficulty ? (
-              <Text style={styles.subtype}>· {session.hikingDifficulty}</Text>
+              <Text style={styles.subtype} numberOfLines={1}>· {session.hikingDifficulty}</Text>
             ) : null}
           </View>
-          <Text style={[styles.status, { color: statusColor }]}>
+          <Text style={[styles.status, { color: statusColor }]} numberOfLines={1}>
             {status}
           </Text>
         </View>
@@ -133,22 +133,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    flexShrink: 1,
+    flex: 1,           // take the row's free space and shrink under pressure
+    marginRight: spacing.sm,
   },
   title: {
     color: colors.text,
     fontWeight: '700',
     fontSize: fontSize.lg,
+    flexShrink: 0,     // the type name is short — keep it whole
   },
   subtype: {
     color: colors.textDim,
     fontSize: fontSize.md,
+    flexShrink: 1,     // ellipsize a long subtype instead of colliding
   },
   status: {
     fontSize: fontSize.xs,
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    flexShrink: 0,     // never let the status get overrun by the title
   },
   metaRow: {
     flexDirection: 'row',

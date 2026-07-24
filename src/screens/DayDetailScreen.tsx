@@ -10,7 +10,8 @@ import {
   getSessionsForDate, updateSession, deleteSession,
   getDailyLog, upsertDailyLog, getDailyLogs, getSessions, getSettings,
 } from '../storage';
-import { formatLong } from '../dates';
+import { formatLong, parseDateString, toDateString, todayString } from '../dates';
+import { addDays, format } from 'date-fns';
 import { calculateWellness, wellnessBand } from '../wellness';
 import { SessionCard } from '../components/SessionCard';
 import { Section, Card } from '../components/Section';
@@ -27,7 +28,10 @@ type R = RouteProp<RootStackParamList, 'DayDetail'>;
 export default function DayDetailScreen() {
   const nav = useNavigation<Nav>();
   const route = useRoute<R>();
-  const { date } = route.params;
+  // Local state (seeded from the route) so the ‹ › day buttons can step
+  // without re-navigating — everything below keys off `date`, and the
+  // useFocusEffect re-runs when `load`'s identity changes with it.
+  const [date, setDate] = useState(route.params.date);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [dailyLog, setDailyLog] = useState<DailyLog | undefined>(undefined);
   const [allDailyLogs, setAllDailyLogs] = useState<DailyLog[]>([]);
@@ -69,6 +73,11 @@ export default function DayDetailScreen() {
     setAllDailyLogs(refreshed);
   };
 
+  const stepDay = (delta: number) => {
+    haptics.tap();
+    setDate(toDateString(addDays(parseDateString(date), delta)));
+  };
+
   const onAdd = (type: SessionType) => {
     nav.navigate('AddSession', { type, date, startStatus: 'Completed' });
   };
@@ -98,18 +107,44 @@ export default function DayDetailScreen() {
   const hasAnyWellness =
     dailyLog?.hrv != null ||
     dailyLog?.sleepHours != null ||
-    dailyLog?.sleepQuality != null ||
-    Object.values(dailyLog?.supplements ?? {}).some(Boolean);
+    dailyLog?.sleepQuality != null;
 
   const wellnessSubtitle =
     wellness.score != null
       ? `Wellness ${wellness.score}/100 · ${wellnessBand(wellness.score).label}`
       : hasAnyWellness
         ? 'Add HRV or sleep for a wellness score'
-        : 'Enter HRV, sleep, supplements';
+        : 'Enter HRV, sleep';
+
+  const today = todayString();
+  const prevLabel = format(addDays(parseDateString(date), -1), 'MMM d');
+  const nextLabel = format(addDays(parseDateString(date), 1), 'MMM d');
 
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+      {/* ‹ › day stepper — browse adjacent days without bouncing back to the calendar */}
+      <View style={styles.dayNav}>
+        <Pressable style={styles.dayNavBtn} onPress={() => stepDay(-1)} hitSlop={8}>
+          <Ionicons name="chevron-back" size={16} color={colors.text} />
+          <Text style={styles.dayNavText}>{prevLabel}</Text>
+        </Pressable>
+        {date !== today ? (
+          <Pressable
+            style={styles.todayChip}
+            onPress={() => { haptics.tap(); setDate(today); }}
+            hitSlop={8}
+          >
+            <Text style={styles.todayChipText}>Today</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.todayChipGhost} />
+        )}
+        <Pressable style={styles.dayNavBtn} onPress={() => stepDay(1)} hitSlop={8}>
+          <Text style={styles.dayNavText}>{nextLabel}</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.text} />
+        </Pressable>
+      </View>
+
       <Section
         title="Daily log"
         subtitle={wellnessSubtitle}
@@ -221,4 +256,24 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt,
   },
   editChipText: { color: colors.text, fontWeight: '700', fontSize: fontSize.xs },
+
+  dayNav: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  dayNavBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 2,
+    paddingHorizontal: spacing.md, paddingVertical: 8,
+    borderRadius: radius.pill,
+    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
+  },
+  dayNavText: { color: colors.text, fontWeight: '700', fontSize: fontSize.sm },
+  todayChip: {
+    paddingHorizontal: spacing.md, paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary + '22',
+    borderWidth: 1, borderColor: colors.primary,
+  },
+  todayChipText: { color: colors.primary, fontWeight: '800', fontSize: fontSize.xs },
+  todayChipGhost: { width: 1 },
 });

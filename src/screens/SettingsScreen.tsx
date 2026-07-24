@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, Alert, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, Alert } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +14,8 @@ import * as haptics from '../haptics';
 import { toast } from '../toast';
 import { Section, Card } from '../components/Section';
 import { RootStackParamList } from '../navigation';
+import { pushCloudSync } from '../api/cloud-sync';
+import { syncIntervalsIcu } from '../api/intervals-icu-sync';
 
 type Nav = NativeStackNavigationProp<RootStackParamList, 'Settings'>;
 
@@ -34,6 +36,15 @@ export default function SettingsScreen() {
   const [showUsdaKey, setShowUsdaKey] = useState(false);
   const [apiKey, setApiKey] = useState<string>('');
   const [showApiKey, setShowApiKey] = useState(false);
+  const [icuEnabled, setIcuEnabled] = useState(false);
+  const [icuApiKey, setIcuApiKey] = useState<string>('');
+  const [showIcuKey, setShowIcuKey] = useState(false);
+  const [icuSyncing, setIcuSyncing] = useState(false);
+  const [cloudSyncEnabled, setCloudSyncEnabled] = useState(false);
+  const [cloudSyncUrl, setCloudSyncUrl] = useState<string>('');
+  const [cloudSyncToken, setCloudSyncToken] = useState<string>('');
+  const [showCloudToken, setShowCloudToken] = useState(false);
+  const [pushingNow, setPushingNow] = useState(false);
 
   useEffect(() => {
     getSettings().then((s) => {
@@ -43,6 +54,11 @@ export default function SettingsScreen() {
       if (typeof s.bodyWeightKg === 'number') setBodyWeightLb(String(Math.round(s.bodyWeightKg * 2.2046)));
       setUsdaKey(s.usdaApiKey ?? '');
       setApiKey(s.anthropicApiKey ?? '');
+      setIcuEnabled(!!s.intervalsIcuEnabled);
+      setIcuApiKey(s.intervalsIcuApiKey ?? '');
+      setCloudSyncEnabled(!!s.cloudSyncEnabled);
+      setCloudSyncUrl(s.cloudSyncUrl ?? '');
+      setCloudSyncToken(s.cloudSyncToken ?? '');
     });
   }, []);
 
@@ -73,16 +89,78 @@ export default function SettingsScreen() {
     }
   };
 
-  const save = async () => {
+  /** Builds the settings object from current field state (shared by Save and Push now). */
+  const buildSettings = (): Settings => {
     const lb = parseFloat(bodyWeightLb);
-    const next: Settings = {
+    return {
       ...settings,
       maxHeartRate: parseInt(maxHr, 10) || DEFAULT_SETTINGS.maxHeartRate,
       restingHeartRate: parseInt(restingHr, 10) || DEFAULT_SETTINGS.restingHeartRate,
       bodyWeightKg: lb > 0 ? +(lb / 2.2046).toFixed(1) : DEFAULT_SETTINGS.bodyWeightKg,
       usdaApiKey: usdaKey.trim() || undefined,
       anthropicApiKey: apiKey.trim() || undefined,
+      intervalsIcuEnabled: icuEnabled,
+      intervalsIcuApiKey: icuApiKey.trim() || undefined,
+      cloudSyncEnabled,
+      cloudSyncUrl: cloudSyncUrl.trim() || undefined,
+      cloudSyncToken: cloudSyncToken.trim() || undefined,
     };
+  };
+
+  const syncIcuNow = async () => {
+    haptics.tap();
+    setIcuSyncing(true);
+    try {
+      // Persist the current field values first — syncIntervalsIcu reads
+      // settings from storage, not from this screen's in-memory state.
+      const next = buildSettings();
+      await saveSettings(next);
+      setSettings(next);
+      if (!next.intervalsIcuEnabled || !next.intervalsIcuApiKey) {
+        toast.warn('Enable intervals.icu sync and paste your API key first');
+        return;
+      }
+      const r = await syncIntervalsIcu(true);
+      haptics.success();
+      toast.success(
+        `intervals.icu: ${r.importedSessions} ${r.importedSessions === 1 ? 'activity' : 'activities'}` +
+        ` · ${r.importedWellness} wellness ${r.importedWellness === 1 ? 'day' : 'days'}` +
+        (r.errored ? ` · ${r.errored} errored` : ''),
+      );
+    } catch (err: any) {
+      haptics.error();
+      toast.error(`intervals.icu sync failed: ${err?.message ?? 'unknown'}`);
+    } finally {
+      setIcuSyncing(false);
+    }
+  };
+
+  const pushNow = async () => {
+    haptics.tap();
+    setPushingNow(true);
+    try {
+      // Persist the current field values first — pushCloudSync reads settings
+      // from storage, not from this screen's in-memory state.
+      const next = buildSettings();
+      await saveSettings(next);
+      setSettings(next);
+      const result = await pushCloudSync(true);
+      if (result.pushed) {
+        haptics.success();
+        toast.success(`Pushed to web dashboard (rev ${result.rev})`);
+      } else {
+        toast.warn('Enable cloud sync and set a URL + token first');
+      }
+    } catch (err: any) {
+      haptics.error();
+      toast.error(`Push failed: ${err?.message ?? 'unknown'}`);
+    } finally {
+      setPushingNow(false);
+    }
+  };
+
+  const save = async () => {
+    const next: Settings = buildSettings();
     await saveSettings(next);
     toast.success('Settings saved');
     nav.goBack();
@@ -148,27 +226,113 @@ export default function SettingsScreen() {
         </Card>
       </Section>
 
-      <Section title="Strava sync" subtitle="Auto-import activities from Strava (which Garmin / watches push into).">
-        <Pressable style={styles.stravaBtn} onPress={() => nav.navigate('StravaSetup')}>
-          <Ionicons name="link" size={16} color="#0B0F14" />
-          <Text style={styles.darkBtnText}>Configure Strava</Text>
-        </Pressable>
-      </Section>
-
-      {Platform.OS === 'android' && (
-        <Section title="Health Connect (Android)" subtitle="Sync Garmin → Health Connect → app: HRV, sleep, exercise, calories, resting HR.">
-          <Pressable style={styles.hcBtn} onPress={() => nav.navigate('HealthConnect')}>
-            <Ionicons name="fitness-outline" size={16} color="#0B0F14" />
-            <Text style={styles.darkBtnText}>Configure Health Connect</Text>
+      <Section
+        title="intervals.icu sync"
+        subtitle="The only automatic data source: activities AND wellness (HRV, resting HR, sleep, sleep quality) from Garmin via intervals.icu (free). One-time setup: connect Garmin at intervals.icu → Settings, then paste your API key here."
+      >
+        <Card>
+          <Pressable style={styles.toggleRow} onPress={() => setIcuEnabled((v) => !v)}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.toggleTitle}>Sync enabled</Text>
+              <Text style={styles.toggleSub}>Runs automatically on app open (best-effort) and gates "Sync now".</Text>
+            </View>
+            <View style={[styles.toggle, icuEnabled && { backgroundColor: colors.success + '33', borderColor: colors.success }]}>
+              <Ionicons
+                name={icuEnabled ? 'checkmark-circle' : 'ellipse-outline'}
+                size={20}
+                color={icuEnabled ? colors.success : colors.textDim}
+              />
+              <Text style={[styles.toggleState, icuEnabled && { color: colors.success }]}>
+                {icuEnabled ? 'On' : 'Off'}
+              </Text>
+            </View>
           </Pressable>
-        </Section>
-      )}
+
+          <Text style={[styles.hrLabel, { marginTop: spacing.md }]}>API key</Text>
+          <View style={styles.apiKeyRow}>
+            <TextInput
+              style={[styles.textInput, { flex: 1 }]}
+              placeholder="From intervals.icu → Settings → Developer"
+              placeholderTextColor={colors.textFaint}
+              value={icuApiKey} onChangeText={setIcuApiKey}
+              secureTextEntry={!showIcuKey} autoCapitalize="none" autoCorrect={false}
+            />
+            <Pressable onPress={() => setShowIcuKey((v) => !v)} style={styles.eyeBtn}>
+              <Ionicons name={showIcuKey ? 'eye-off-outline' : 'eye-outline'} size={18} color={colors.textDim} />
+            </Pressable>
+          </View>
+
+          <Pressable
+            style={[styles.icuBtn, icuSyncing && { opacity: 0.6 }]}
+            onPress={syncIcuNow}
+            disabled={icuSyncing}
+          >
+            <Ionicons name="sync-outline" size={16} color="#0B0F14" />
+            <Text style={styles.darkBtnText}>{icuSyncing ? 'Syncing…' : 'Sync now'}</Text>
+          </Pressable>
+          <Text style={styles.hint}>Saves the fields above, then syncs immediately. The first sync (or the first after this feature shipped) pulls your entire intervals.icu history, not just the last 30 days. HRV, resting HR, sleep, and sleep quality are ground truth from intervals.icu — they always overwrite whatever's logged.</Text>
+        </Card>
+      </Section>
 
       <Section title="Import HRV / sleep CSV" subtitle="Backfill from Garmin Connect, Whoop, Oura, or a hand-rolled spreadsheet.">
         <Pressable style={styles.csvBtn} onPress={() => nav.navigate('CsvImport')}>
           <Ionicons name="cloud-upload-outline" size={16} color="#0B0F14" />
           <Text style={styles.darkBtnText}>Import CSV</Text>
         </Pressable>
+      </Section>
+
+      <Section title="Cloud sync" subtitle="Push a snapshot to the companion web dashboard. The phone stays the source of truth — this just mirrors it.">
+        <Card>
+          <Pressable style={styles.toggleRow} onPress={() => setCloudSyncEnabled((v) => !v)}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.toggleTitle}>Sync enabled</Text>
+              <Text style={styles.toggleSub}>Pushes on app open (best-effort, like intervals.icu sync) and gates "Push now". No background service.</Text>
+            </View>
+            <View style={[styles.toggle, cloudSyncEnabled && { backgroundColor: colors.success + '33', borderColor: colors.success }]}>
+              <Ionicons
+                name={cloudSyncEnabled ? 'checkmark-circle' : 'ellipse-outline'}
+                size={20}
+                color={cloudSyncEnabled ? colors.success : colors.textDim}
+              />
+              <Text style={[styles.toggleState, cloudSyncEnabled && { color: colors.success }]}>
+                {cloudSyncEnabled ? 'On' : 'Off'}
+              </Text>
+            </View>
+          </Pressable>
+
+          <Text style={[styles.hrLabel, { marginTop: spacing.md }]}>Service URL</Text>
+          <TextInput
+            style={styles.textInput}
+            placeholder="https://ltw-sync.<subdomain>.workers.dev"
+            placeholderTextColor={colors.textFaint}
+            value={cloudSyncUrl} onChangeText={setCloudSyncUrl}
+            autoCapitalize="none" autoCorrect={false} keyboardType="url"
+          />
+
+          <Text style={[styles.hrLabel, { marginTop: spacing.md }]}>Sync token</Text>
+          <View style={styles.apiKeyRow}>
+            <TextInput
+              style={[styles.textInput, { flex: 1 }]}
+              placeholder="Bearer token from wrangler secret put SYNC_TOKEN"
+              placeholderTextColor={colors.textFaint}
+              value={cloudSyncToken} onChangeText={setCloudSyncToken}
+              secureTextEntry={!showCloudToken} autoCapitalize="none" autoCorrect={false}
+            />
+            <Pressable onPress={() => setShowCloudToken((v) => !v)} style={styles.eyeBtn}>
+              <Ionicons name={showCloudToken ? 'eye-off-outline' : 'eye-outline'} size={18} color={colors.textDim} />
+            </Pressable>
+          </View>
+
+          <Pressable
+            style={[styles.cloudSyncBtn, pushingNow && { opacity: 0.6 }]}
+            onPress={pushNow}
+            disabled={pushingNow}
+          >
+            <Ionicons name="cloud-upload-outline" size={16} color="#0B0F14" />
+            <Text style={styles.darkBtnText}>{pushingNow ? 'Pushing…' : 'Push now'}</Text>
+          </Pressable>
+          <Text style={styles.hint}>Saves the fields above, then pushes immediately — separate from the "Save settings" button below.</Text>
+        </Card>
       </Section>
 
       <Section title="Export data" subtitle="JSON dump of all sessions, daily logs, templates, food, and insights. API keys are stripped.">
@@ -256,10 +420,6 @@ const styles = StyleSheet.create({
     color: colors.textDim, fontSize: fontSize.xs, fontWeight: '700',
     textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4,
   },
-  stravaBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    backgroundColor: '#FC4C02', paddingVertical: 14, borderRadius: radius.pill,
-  },
   csvBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     backgroundColor: '#6FDDD9', paddingVertical: 14, borderRadius: radius.pill,
@@ -268,15 +428,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     backgroundColor: '#34D399', paddingVertical: 14, borderRadius: radius.pill,
   },
-  hcBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    backgroundColor: '#34D399', paddingVertical: 14, borderRadius: radius.pill,
-  },
   restoreBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     backgroundColor: '#A78BFA', paddingVertical: 14, borderRadius: radius.pill,
   },
+  cloudSyncBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    backgroundColor: '#4F8CFF', paddingVertical: 14, borderRadius: radius.pill, marginTop: spacing.md,
+  },
+  icuBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    backgroundColor: '#7DD3FC', paddingVertical: 14, borderRadius: radius.pill, marginTop: spacing.md,
+  },
   darkBtnText: { color: '#0B0F14', fontWeight: '800', fontSize: fontSize.md },
+  toggleRow: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+  },
+  toggleTitle: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },
+  toggleSub: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2 },
+  toggle: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: spacing.md, paddingVertical: 8,
+    borderRadius: radius.pill, borderWidth: 1.5, borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+  },
+  toggleState: { color: colors.textDim, fontWeight: '800', fontSize: fontSize.sm },
   apiKeyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   eyeBtn: {
     width: 40, height: 40, borderRadius: 20,

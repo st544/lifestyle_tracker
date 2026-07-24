@@ -19,7 +19,7 @@ import { RootStackParamList } from '../navigation';
 type Nav = NativeStackNavigationProp<RootStackParamList, 'CsvImport'>;
 
 /**
- * CSV importer for HRV / sleep / supplement data.
+ * CSV importer for HRV / sleep data.
  *
  * Two ways to load CSV: pick a file via expo-document-picker, OR paste the
  * text directly (useful if the file isn't in a place the picker can reach).
@@ -30,7 +30,6 @@ type Nav = NativeStackNavigationProp<RootStackParamList, 'CsvImport'>;
  *   sleep_hours    — decimal hours OR integer hours (pair with sleep_minutes)
  *   sleep_minutes  — optional
  *   sleep_quality  — 0-100 (1-10 values are auto-multiplied)
- *   creatine, greens, electrolytes, protein — boolean-ish (1/0, y/n, true/false)
  *   notes
  */
 export default function CsvImportScreen() {
@@ -98,7 +97,6 @@ export default function CsvImportScreen() {
     parsed.mapping.sleepMinutes && `sleep mins   ← ${parsed.mapping.sleepMinutes}`,
     parsed.mapping.sleepQuality && `sleep qual   ← ${parsed.mapping.sleepQuality}`,
     parsed.mapping.notes        && `notes        ← ${parsed.mapping.notes}`,
-    ...Object.entries(parsed.mapping.supplements).map(([k, v]) => `${k.padEnd(13)}← ${v}`),
   ].filter(Boolean) as string[] : [];
 
   return (
@@ -120,7 +118,7 @@ export default function CsvImportScreen() {
             multiline
             value={text}
             onChangeText={setText}
-            placeholder={'date,hrv,resting_hr,sleep_hours,sleep_quality,creatine,greens\n2026-05-20,55,52,7.5,82,1,1\n2026-05-21,62,50,8,90,1,0'}
+            placeholder={'date,hrv,resting_hr,sleep_hours,sleep_quality\n2026-05-20,55,52,7.5,82\n2026-05-21,62,50,8,90'}
             placeholderTextColor={colors.textFaint}
             autoCapitalize="none"
             autoCorrect={false}
@@ -156,10 +154,6 @@ export default function CsvImportScreen() {
                           row.patch?.restingHr != null ? `rhr ${row.patch.restingHr}` : null,
                           row.patch?.sleepHours != null ? `sleep ${row.patch.sleepHours.toFixed(1)}h` : null,
                           row.patch?.sleepQuality != null ? `q${row.patch.sleepQuality}` : null,
-                          Object.entries(row.patch?.supplements ?? {})
-                            .filter(([, v]) => v)
-                            .map(([k]) => k.slice(0, 3))
-                            .join('/') || null,
                         ].filter(Boolean).join(' · ')
                     }
                   </Text>

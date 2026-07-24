@@ -1,0 +1,12 @@
+name = "ltw-sync"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+
+[[kv_namespaces]]
+binding = "STORE"
+# Replace with a real namespace id before deploying:
+#   npx wrangler kv namespace create STORE
+# then paste the returned id here (and optionally a preview_id for
+# `wrangler dev --remote`). Local `wrangler dev` (the default, no --remote)
+# uses an in-process KV emulation and works fine with this placeholder.
+id = "REPLACE_WITH_KV_NAMESPACE_ID"

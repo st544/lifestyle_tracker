@@ -47,7 +47,7 @@ export interface Session {
   // kept under that name for backward compatibility with stored sessions).
   miles?: number;
   // --- Calorie/MET load-model fields (all optional) ---
-  // Actual active calories burned (from a watch / Strava). When present this is
+  // Actual active calories burned (from a watch / intervals.icu). When present this is
   // the preferred `baseEnergyEquivalent`; otherwise we estimate per activity.
   activeCalories?: number;
   // Hiking context (stored/displayed, NOT added directly to load).
@@ -57,6 +57,17 @@ export interface Session {
   trailName?: string;
   // Step count (hiking). Stored for display; used as distance fallback only when miles is missing.
   steps?: number;
+  // --- Automatic-import provenance (intervals.icu sync) ---
+  // Where this session came from. Absent = created in-app (manual) or a
+  // legacy import. Drives the sync's replace-vs-protect logic.
+  source?: 'intervals.icu' | 'strava' | 'manual';
+  // Stable id of the source activity (e.g. "intervals.icu:1234567"). Lets a
+  // re-sync find the exact prior import of the same activity — no fuzzy match.
+  externalId?: string;
+  // Content signature captured AT import time. On a later sync we recompute it
+  // from the stored session; if it differs, the user edited the import and we
+  // must leave it alone (never overwrite user edits). See importSignature().
+  importSig?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -92,16 +103,11 @@ export interface Settings {
   // / Hiking fallback) when active calories aren't known. Optional; falls back
   // to DEFAULT_BODY_WEIGHT_KG in load.ts.
   bodyWeightKg?: number;
-  // Strava OAuth app credentials (user-created at strava.com/api).
-  stravaClientId?: string;
-  stravaClientSecret?: string;
   // USDA FoodData Central API key (free at fdc.nal.usda.gov). Stored locally
   // only; used for the nutrition food search.
   usdaApiKey?: string;
   // Daily calorie intake goal (kcal). Optional — drives the nutrition progress bar.
   dailyCalorieGoal?: number;
-  // Auto-sync Garmin → Health Connect → app on app-open (Android only).
-  healthConnectEnabled?: boolean;
   // One-time migration flag: sleep quality scale changed 1-10 → 1-100.
   sleepQualityMigratedToHundred?: boolean;
   // One-time migration flag: per-session loadScore recomputed under the
@@ -112,6 +118,31 @@ export interface Settings {
   // Bumped whenever the per-activity formulas change so a migration recomputes
   // historical sessions onto the current scale.
   loadModelVersion?: number;
+  // intervals.icu sync (Garmin → intervals.icu → app) — the app's ONLY
+  // automatic data source (Strava and Health Connect have both been
+  // removed). See src/api/intervals-icu-sync.ts. The
+  // API key is generated at intervals.icu → Settings → Developer and — like
+  // every other key — is STRIPPED from exports (see exportAllAsJson).
+  intervalsIcuApiKey?: string;
+  intervalsIcuEnabled?: boolean;
+  // One-time flag: has the full-history backfill (activities + wellness
+  // since the beginning of intervals.icu history, not just the rolling
+  // window) run yet? Lets users who synced before this behavior shipped
+  // still get their full history on the next sync.
+  intervalsIcuBackfilledFull?: boolean;
+  // Cloud sync (companion web app) — see src/api/cloud-sync.ts.
+  // URL of the deployed sync worker, e.g. https://ltw-sync.<subdomain>.workers.dev
+  cloudSyncUrl?: string;
+  // Bearer token for the sync worker. Stored locally only — STRIPPED from
+  // exports (see exportAllAsJson) so the cloud blob never contains its own
+  // credentials.
+  cloudSyncToken?: string;
+  // Auto-push on app open/foreground + TodayScreen focus, like intervalsIcuEnabled.
+  cloudSyncEnabled?: boolean;
+  // ISO timestamp set on every successful pushCloudSync (Phase 3, src/merge.ts).
+  // The boundary pullCloudSync uses to tell "web created this after our last
+  // push" (keep) apart from "we had this and deleted it since" (don't resurrect).
+  cloudLastPushedAt?: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -127,53 +158,9 @@ export const DEFAULT_SETTINGS: Settings = {
   bodyWeightKg: 80,
 };
 
-// --- Strava tokens (stored separately from settings so we never log them) ---
-
-export interface StravaTokens {
-  accessToken: string;
-  refreshToken: string;
-  /** Unix epoch SECONDS (matches Strava's expires_at field). */
-  expiresAt: number;
-  athleteId?: number;
-  athleteName?: string;
-}
-
-export interface StravaSyncState {
-  /** Strava activity IDs we have already imported as Sessions. */
-  syncedIds: number[];
-  /** Unix epoch SECONDS of the most recently synced activity start time. */
-  lastSyncedAt: number;
-}
-
-// --- Health Connect (Garmin → Health Connect → app, Android) ------------
-
-export interface HealthConnectSyncState {
-  /** Health Connect record metadata.id values already ingested. */
-  syncedRecordIds: string[];
-  /** Unix epoch MILLISECONDS of the most recently synced record's start time. */
-  lastSyncedAt: number;
-}
-
-// --- Daily strain (all-day cardiovascular load, 0-21) -------------------
-// Independent of DailyLog / loadScore / readiness — computed from Health
-// Connect heart-rate data during sync; only the aggregate number is stored.
-
-export interface StrainDay {
-  date: string;     // YYYY-MM-DD
-  strain: number;   // 0-21
-  // Underlying daily HR summary the strain was derived from (optional — only
-  // present on records written by HC sync after this was added).
-  avgHr?: number;
-  maxHr?: number;
-  minHr?: number;
-  hrSampleCount?: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
 /**
  * An activity the user permanently deleted. Its content fingerprint is
- * remembered so Strava sync never re-imports a matching activity.
+ * remembered so intervals.icu sync never re-imports a matching activity.
  */
 export interface IgnoredActivity {
   fingerprint: string;   // sessionFingerprint() of the deleted activity
@@ -182,24 +169,14 @@ export interface IgnoredActivity {
   createdAt: string;
 }
 
-// --- Daily wellness / supplement log -----------------------------------
-
-export type SupplementKey = 'creatine' | 'greens' | 'electrolytes' | 'protein';
-
-export const SUPPLEMENTS: { key: SupplementKey; label: string }[] = [
-  { key: 'creatine',     label: 'Creatine' },
-  { key: 'greens',       label: 'Greens' },
-  { key: 'electrolytes', label: 'Electrolytes' },
-  { key: 'protein',      label: 'Protein' },
-];
+// --- Daily wellness log -------------------------------------------------
 
 export interface DailyLog {
   date: string;            // YYYY-MM-DD (one record per date)
   hrv?: number;            // ms — overnight HRV score
   sleepHours?: number;     // hours slept
   sleepQuality?: number;   // 1-100 (was 1-10 in v1 — migrated automatically on first run)
-  restingHr?: number;      // bpm — per-day resting heart rate (from Health Connect)
-  supplements: Partial<Record<SupplementKey, boolean>>;
+  restingHr?: number;      // bpm — per-day resting heart rate
   notes?: string;
   wellnessScore?: number;  // cached composite 0-100
   createdAt: string;

@@ -1,6 +1,6 @@
 import 'react-native-gesture-handler';
 import React, { useEffect, useRef } from 'react';
-import { AppState, AppStateStatus, Platform } from 'react-native';
+import { AppState, AppStateStatus } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer, DarkTheme } from '@react-navigation/native';
@@ -19,13 +19,10 @@ import DayDetailScreen from './src/screens/DayDetailScreen';
 import BackfillScreen from './src/screens/BackfillScreen';
 import GoalsScreen from './src/screens/GoalsScreen';
 import DailyLogScreen from './src/screens/DailyLogScreen';
-import StravaSetupScreen from './src/screens/StravaSetupScreen';
 import CsvImportScreen from './src/screens/CsvImportScreen';
 import JsonImportScreen from './src/screens/JsonImportScreen';
-import HealthConnectSetupScreen from './src/screens/HealthConnectSetupScreen';
 import WellnessScreen from './src/screens/WellnessScreen';
 import ReadinessScreen from './src/screens/ReadinessScreen';
-import StrainScreen from './src/screens/StrainScreen';
 import NutritionScreen from './src/screens/NutritionScreen';
 import RecipeBuilderScreen from './src/screens/RecipeBuilderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
@@ -35,8 +32,7 @@ import { AnimatedTabIcon } from './src/components/AnimatedTabIcon';
 import { ElevatedAddTab } from './src/components/ElevatedAddTab';
 import { ToastHost } from './src/components/ToastHost';
 import { RootStackParamList, TabsParamList } from './src/navigation';
-import { syncHealthConnect } from './src/api/health-connect-sync';
-import { getSettings } from './src/storage';
+import { pullCloudSync, pushCloudSync } from './src/api/cloud-sync';
 
 const Tabs = createBottomTabNavigator<TabsParamList>();
 const Root = createNativeStackNavigator<RootStackParamList>();
@@ -120,14 +116,20 @@ export default function App() {
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
 
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
     const sub = AppState.addEventListener('change', async (next: AppStateStatus) => {
       if (appStateRef.current !== 'active' && next === 'active') {
-        // App came to foreground — run HC sync if enabled (debounced inside).
+        // App came to foreground.
+        // Cloud pull-merge (Phase 3) BEFORE the push, then the push itself —
+        // both debounced inside. Awaiting the pull matters (it merges into
+        // storage before the push snapshots it); the push is fire-and-forget
+        // since nothing on this screen depends on it. (intervals.icu sync
+        // itself runs from TodayScreen.load() on focus, not here.)
         try {
-          const s = await getSettings();
-          if (s.healthConnectEnabled) await syncHealthConnect();
-        } catch {}
+          await pullCloudSync();
+        } catch (err) {
+          console.warn('Cloud sync pull failed:', err);
+        }
+        pushCloudSync().catch((err) => console.warn('Cloud sync push failed:', err));
       }
       appStateRef.current = next;
     });
@@ -159,13 +161,10 @@ export default function App() {
             <Root.Screen name="Goals" component={GoalsScreen} options={{ title: 'Goals', presentation: 'modal' }} />
             <Root.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings', presentation: 'modal' }} />
             <Root.Screen name="DailyLog" component={DailyLogScreen} options={{ title: 'Daily Log', presentation: 'modal' }} />
-            <Root.Screen name="StravaSetup" component={StravaSetupScreen} options={{ title: 'Strava', presentation: 'modal' }} />
             <Root.Screen name="CsvImport" component={CsvImportScreen} options={{ title: 'Import CSV', presentation: 'modal' }} />
             <Root.Screen name="JsonImport" component={JsonImportScreen} options={{ title: 'Restore JSON', presentation: 'modal' }} />
-            <Root.Screen name="HealthConnect" component={HealthConnectSetupScreen} options={{ title: 'Health Connect', presentation: 'modal' }} />
             <Root.Screen name="Wellness" component={WellnessScreen} options={{ title: 'Wellness', presentation: 'modal' }} />
             <Root.Screen name="Readiness" component={ReadinessScreen} options={{ title: 'Training Readiness', presentation: 'modal' }} />
-            <Root.Screen name="Strain" component={StrainScreen} options={{ title: 'Strain', presentation: 'modal' }} />
             <Root.Screen name="Nutrition" component={NutritionScreen} options={{ title: 'Nutrition', presentation: 'modal' }} />
             <Root.Screen name="RecipeBuilder" component={RecipeBuilderScreen} options={{ title: 'New Recipe', presentation: 'modal' }} />
           </Root.Navigator>

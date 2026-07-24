@@ -13,7 +13,7 @@
  *   - Locale-specific decimal commas
  */
 
-import { DailyLog, SupplementKey } from './types';
+import { DailyLog } from './types';
 
 export interface ParsedRow {
   raw: Record<string, string>;
@@ -44,10 +44,9 @@ export interface ColumnMapping {
   sleepMinutes?: string;
   sleepQuality?: string;
   notes?: string;
-  supplements: Partial<Record<SupplementKey, string>>;
 }
 
-const CANDIDATE_HEADERS: Record<keyof Omit<ColumnMapping, 'supplements'>, RegExp[]> = {
+const CANDIDATE_HEADERS: Record<keyof ColumnMapping, RegExp[]> = {
   date:         [/^date$/i, /^day$/i, /^timestamp$/i, /^start.?date$/i],
   hrv:          [/^hrv$/i, /^heart.?rate.?variability$/i, /^rmssd$/i, /^hrv.?ms$/i, /^overnight.?hrv$/i],
   restingHr:    [/^resting.?hr$/i, /^rhr$/i, /^resting.?heart.?rate$/i, /^resting.?bpm$/i],
@@ -55,13 +54,6 @@ const CANDIDATE_HEADERS: Record<keyof Omit<ColumnMapping, 'supplements'>, RegExp
   sleepMinutes: [/^sleep.?minutes$/i, /^sleep.?duration.?m(in(utes)?)?$/i],
   sleepQuality: [/^sleep.?quality$/i, /^quality$/i, /^sleep.?score$/i],
   notes:        [/^notes?$/i, /^comment$/i],
-};
-
-const SUPPLEMENT_PATTERNS: Record<SupplementKey, RegExp[]> = {
-  creatine:     [/^creatine$/i],
-  greens:       [/^greens?$/i, /^veggies?$/i, /^vegetables?$/i],
-  electrolytes: [/^electrolytes?$/i, /^lyte$/i, /^salt$/i],
-  protein:      [/^protein$/i, /^whey$/i],
 };
 
 function detectDelimiter(line: string): ',' | ';' | '\t' {
@@ -130,27 +122,12 @@ function parseNumeric(s: string | undefined): number | undefined {
   return isNaN(n) ? undefined : n;
 }
 
-function parseBool(s: string | undefined): boolean | undefined {
-  if (s == null) return undefined;
-  const t = s.trim().toLowerCase();
-  if (!t) return undefined;
-  if (['1', 'y', 'yes', 'true', 't', 'x', '✓', 'taken'].includes(t)) return true;
-  if (['0', 'n', 'no', 'false', 'f', ''].includes(t)) return false;
-  return undefined;
-}
-
 function buildMapping(headers: string[]): ColumnMapping {
-  const mapping: ColumnMapping = { supplements: {} };
+  const mapping: ColumnMapping = {};
   for (const h of headers) {
-    for (const [field, patterns] of Object.entries(CANDIDATE_HEADERS) as Array<[keyof Omit<ColumnMapping, 'supplements'>, RegExp[]]>) {
+    for (const [field, patterns] of Object.entries(CANDIDATE_HEADERS) as Array<[keyof ColumnMapping, RegExp[]]>) {
       if (patterns.some((re) => re.test(h)) && !mapping[field]) {
         mapping[field] = h;
-        break;
-      }
-    }
-    for (const [supp, patterns] of Object.entries(SUPPLEMENT_PATTERNS) as Array<[SupplementKey, RegExp[]]>) {
-      if (patterns.some((re) => re.test(h)) && !mapping.supplements[supp]) {
-        mapping.supplements[supp] = h;
         break;
       }
     }
@@ -161,7 +138,7 @@ function buildMapping(headers: string[]): ColumnMapping {
 export function parseCsv(text: string): ParseResult {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length === 0) {
-    return { headers: [], rows: [], mapping: { supplements: {} }, importable: 0, skipped: 0 };
+    return { headers: [], rows: [], mapping: {}, importable: 0, skipped: 0 };
   }
   const delim = detectDelimiter(lines[0]);
   const headers = splitCsvLine(lines[0], delim);
@@ -188,7 +165,7 @@ export function parseCsv(text: string): ParseResult {
       continue;
     }
 
-    const patch: Partial<DailyLog> & { date: string } = { date: dateStr, supplements: {} };
+    const patch: Partial<DailyLog> & { date: string } = { date: dateStr };
 
     if (mapping.hrv) {
       const v = parseNumeric(raw[mapping.hrv]);
@@ -227,23 +204,14 @@ export function parseCsv(text: string): ParseResult {
       if (n) patch.notes = n;
     }
 
-    for (const [supp, header] of Object.entries(mapping.supplements) as Array<[SupplementKey, string]>) {
-      const b = parseBool(raw[header]);
-      if (b !== undefined) {
-        patch.supplements = patch.supplements ?? {};
-        patch.supplements[supp] = b;
-      }
-    }
-
     // Sanity check — must have at least ONE field other than date
     const usable =
       patch.hrv != null ||
       patch.restingHr != null ||
       patch.sleepHours != null ||
-      patch.sleepQuality != null ||
-      Object.values(patch.supplements ?? {}).some((v) => v !== undefined);
+      patch.sleepQuality != null;
     if (!usable) {
-      rows.push({ raw, date: dateStr, error: 'No HRV / sleep / supplement value' });
+      rows.push({ raw, date: dateStr, error: 'No HRV / sleep value' });
       skipped += 1;
       continue;
     }

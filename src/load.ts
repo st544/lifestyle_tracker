@@ -134,7 +134,31 @@ function liftRpeAdjustment(rpe: number): number {
   }
 }
 
-/** Rock Climb: [session-adjusted MET, stressMultiplier] by subtype. */
+/**
+ * Intensity (RPE) adjustment to the stress multiplier for Run and BJJ, where
+ * effort is otherwise invisible to the calorie base — a run with lots of time
+ * in zone 5 burns similar calories to a steady run but is far more stressful.
+ * RPE here is HR-derived at import (see rpe.ts). A wider swing than lifting's
+ * because it's the primary way HR/effort enters these two activities' load.
+ * 5 is neutral; 0/unset = no adjustment.
+ */
+function intensityLoadAdjustment(rpe: number): number {
+  switch (Math.round(rpe)) {
+    case 10: return 0.40;
+    case 9:  return 0.32;
+    case 8:  return 0.24;
+    case 7:  return 0.15;
+    case 6:  return 0.07;
+    case 5:  return 0.00;
+    case 4:  return -0.04;
+    case 3:  return -0.08;
+    case 2:  return -0.10;
+    case 1:  return -0.12;
+    default: return 0; // unset / 0
+  }
+}
+
+/** Rock Climb: [session-adjusted MET, BASE stressMultiplier] by subtype. RPE nudges this base — see calculateLoadScore. */
 function climbMetAndMultiplier(subtype?: string): [number, number] {
   switch (subtype) {
     case 'Casual climbing':
@@ -150,7 +174,8 @@ function climbMetAndMultiplier(subtype?: string): [number, number] {
 }
 
 // --- Hiking load model (v3: energy × progressive structural premium) --------
-// Replaces the old additive-bonus model. See UPDATE.md §4 for full derivation.
+// Replaces the old additive-bonus model. Full derivation + worked examples
+// live in CONTEXT.md's "Load math" section.
 
 const E_DIST = 0.6;         // kcal/kg/km horizontal
 const E_ELEV = 0.0095;      // kcal/kg/m ascent (~25% climbing efficiency)
@@ -179,7 +204,7 @@ function hikingStructuralMult(distMi: number, gainFt: number): number {
 /**
  * Classify hiking difficulty from distance + elevation gain (two-axis model).
  * Returns undefined when either metric is missing → caller falls back to manual.
- * Exported so Strava sync and AddSessionScreen can use the same logic.
+ * Exported so intervals.icu sync and AddSessionScreen can use the same logic.
  */
 export function classifyHikingDifficulty(
   elevationGainFeet?: number,
@@ -229,17 +254,27 @@ export function calculateLoadScore(
 
   switch (s.type) {
     case 'BJJ': {
-      const mult = bjjMultiplier(s.subtype);
-      const base = cals ?? s.durationMinutes * rpe * 0.85;
-      return Math.round(base * mult);
+      const baseMult = bjjMultiplier(s.subtype);
+      if (cals != null) {
+        // Calories capture volume but not effort — fold RPE/HR intensity into
+        // the multiplier (v5) so a hard round scores above a technical one.
+        const finalMult = clamp(baseMult + intensityLoadAdjustment(rpe), 0.85, 1.60);
+        return Math.round(cals * finalMult);
+      }
+      // No calories: the energy proxy already scales with RPE, so don't
+      // double-count it in the multiplier.
+      return Math.round(s.durationMinutes * rpe * 0.85 * baseMult);
     }
     case 'Run': {
-      const mult = Math.min(1.40, runMultiplier(s.subtype));
+      const baseMult = Math.min(1.40, runMultiplier(s.subtype));
       // Prefer active calories; otherwise estimate energy from MET × body
       // weight × hours (NOT raw RPE × minutes). Round the estimate to whole
       // calories before applying the multiplier.
       const base = cals ?? Math.round(bw * runFallbackMet(s.subtype) * durationHours);
-      return Math.round(base * mult);
+      // Fold RPE/HR intensity in (v5): calories alone rated a zone-5 interval
+      // run like an easy jog — the subtype pace band can't see the effort.
+      const finalMult = clamp(baseMult + intensityLoadAdjustment(rpe), 0.80, 1.60);
+      return Math.round(base * finalMult);
     }
     case 'Lift': {
       const [met, baseMult] = liftMetAndMultiplier(s.subtype);
@@ -249,9 +284,16 @@ export function calculateLoadScore(
       return Math.round(base * finalMult);
     }
     case 'Rock Climb': {
-      const [met, mult] = climbMetAndMultiplier(s.subtype);
+      // BUG FIX (load model v4): RPE previously had zero effect on climbing
+      // load — the multiplier was a fixed per-subtype constant, unlike every
+      // other RPE-aware activity (e.g. Lift). Nudge the base multiplier by
+      // RPE the same way lifting does; still applies even when calories are
+      // known, since RPE reflects effort the watch's calorie estimate alone
+      // doesn't capture.
+      const [met, baseMult] = climbMetAndMultiplier(s.subtype);
       const base = cals ?? bw * met * durationHours;
-      return Math.round(base * mult);
+      const finalMult = Math.max(0.85, Math.min(1.45, baseMult + liftRpeAdjustment(rpe)));
+      return Math.round(base * finalMult);
     }
     case 'Hiking': {
       const massKg = bw + (s.packWeightLbs ?? 0) / 2.205;

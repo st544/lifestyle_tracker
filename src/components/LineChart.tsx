@@ -141,7 +141,7 @@ export function LineChart({
   })();
 
   return (
-    <View style={styles.card} onLayout={onLayout}>
+    <View style={styles.card}>
       {title ? (
         <View style={styles.header}>
           <View>
@@ -160,6 +160,9 @@ export function LineChart({
         </View>
       ) : null}
 
+      {/* Measure the INNER content width — the padded card's border-box width
+          is padding-wider than the content and overflowed the SVG right. */}
+      <View onLayout={onLayout}>
       {w > 0 && (
         <Pressable onPress={handlePress}>
           <Svg width={w} height={height}>
@@ -298,6 +301,7 @@ export function LineChart({
           </Svg>
         </Pressable>
       )}
+      </View>
 
       {allEmpty && emptyMessage && (
         <Text style={styles.empty}>{emptyMessage}</Text>

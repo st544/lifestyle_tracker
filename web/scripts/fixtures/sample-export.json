@@ -1,0 +1,196 @@
+{
+  "exportedAt": "2026-07-01T12:00:00.000Z",
+  "schemaVersion": 1,
+  "sessions": [
+    {
+      "id": "s1",
+      "date": "2026-06-01",
+      "startTime": "06:00",
+      "durationMinutes": 725,
+      "type": "Hiking",
+      "status": "Completed",
+      "intensity": 5,
+      "miles": 25.59,
+      "elevationGainFeet": 4249,
+      "packWeightLbs": 15,
+      "hikingDifficulty": "Very hard / mountain",
+      "loadScore": 6719,
+      "notes": "Epic hike fixture — the §6 anchor from the load-model spec",
+      "createdAt": "2026-06-01T18:00:00.000Z",
+      "updatedAt": "2026-06-01T18:00:00.000Z"
+    },
+    {
+      "id": "s2",
+      "date": "2026-06-02",
+      "startTime": "18:00",
+      "durationMinutes": 60,
+      "type": "BJJ",
+      "status": "Completed",
+      "intensity": 7,
+      "subtype": "Normal class",
+      "loadScore": 393,
+      "createdAt": "2026-06-02T19:00:00.000Z",
+      "updatedAt": "2026-06-02T19:00:00.000Z"
+    },
+    {
+      "id": "s3",
+      "date": "2026-06-29",
+      "startTime": "17:30",
+      "durationMinutes": 60,
+      "type": "Lift",
+      "subtype": "Normal lift",
+      "status": "Completed",
+      "intensity": 7,
+      "loadScore": 432,
+      "createdAt": "2026-06-29T18:30:00.000Z",
+      "updatedAt": "2026-06-29T18:30:00.000Z"
+    },
+    {
+      "id": "s4",
+      "date": "2026-07-01",
+      "startTime": "06:45",
+      "durationMinutes": 45,
+      "type": "Run",
+      "subtype": "Easy / Zone 2",
+      "status": "Completed",
+      "intensity": 4,
+      "miles": 5.1,
+      "activeCalories": 470,
+      "loadScore": 423,
+      "notes": "Strava: Morning Run",
+      "createdAt": "2026-07-01T07:30:00.000Z",
+      "updatedAt": "2026-07-01T07:30:00.000Z"
+    },
+    {
+      "id": "s5",
+      "date": "2026-07-04",
+      "startTime": "12:00",
+      "durationMinutes": 60,
+      "type": "BJJ",
+      "subtype": "Open mat",
+      "status": "Planned",
+      "intensity": 7,
+      "loadScore": 428,
+      "createdAt": "2026-07-01T09:00:00.000Z",
+      "updatedAt": "2026-07-01T09:00:00.000Z"
+    }
+  ],
+  "templates": [],
+  "dailyLogs": [
+    {
+      "date": "2026-06-01",
+      "hrv": 60,
+      "sleepHours": 7.5,
+      "sleepQuality": 82,
+      "supplements": {},
+      "createdAt": "2026-06-01T07:00:00.000Z",
+      "updatedAt": "2026-06-01T07:00:00.000Z"
+    },
+    {
+      "date": "2026-06-02",
+      "hrv": 55,
+      "sleepHours": 7.0,
+      "sleepQuality": 78,
+      "supplements": {},
+      "createdAt": "2026-06-02T07:00:00.000Z",
+      "updatedAt": "2026-06-02T07:00:00.000Z"
+    },
+    {
+      "date": "2026-06-29",
+      "hrv": 58,
+      "restingHr": 52,
+      "sleepHours": 7.2,
+      "sleepQuality": 80,
+      "supplements": {},
+      "createdAt": "2026-06-29T07:00:00.000Z",
+      "updatedAt": "2026-06-29T07:00:00.000Z"
+    },
+    {
+      "date": "2026-06-30",
+      "hrv": 61,
+      "restingHr": 51,
+      "sleepHours": 8.1,
+      "sleepQuality": 85,
+      "supplements": {},
+      "createdAt": "2026-06-30T07:00:00.000Z",
+      "updatedAt": "2026-06-30T07:00:00.000Z"
+    },
+    {
+      "date": "2026-07-01",
+      "hrv": 57,
+      "restingHr": 53,
+      "sleepHours": 6.9,
+      "sleepQuality": 74,
+      "supplements": {},
+      "createdAt": "2026-07-01T07:00:00.000Z",
+      "updatedAt": "2026-07-01T07:00:00.000Z"
+    },
+    {
+      "date": "2026-07-02",
+      "hrv": 63,
+      "restingHr": 50,
+      "sleepHours": 7.8,
+      "sleepQuality": 88,
+      "supplements": {},
+      "createdAt": "2026-07-02T07:00:00.000Z",
+      "updatedAt": "2026-07-02T07:00:00.000Z"
+    },
+    {
+      "date": "2026-07-03",
+      "hrv": 60,
+      "restingHr": 51,
+      "sleepHours": 7.4,
+      "sleepQuality": 82,
+      "notes": "Feeling good after the easy run day.",
+      "supplements": {},
+      "createdAt": "2026-07-03T07:00:00.000Z",
+      "updatedAt": "2026-07-03T07:00:00.000Z"
+    }
+  ],
+  "weeklyChecklists": [],
+  "dailyInsights": [],
+  "foodEntries": [],
+  "recipes": [],
+  "strainDays": [
+    {
+      "date": "2026-06-01",
+      "strain": 14.2,
+      "avgHr": 118,
+      "maxHr": 162,
+      "minHr": 58,
+      "hrSampleCount": 480,
+      "createdAt": "2026-06-01T20:00:00.000Z",
+      "updatedAt": "2026-06-01T20:00:00.000Z"
+    },
+    {
+      "date": "2026-07-01",
+      "strain": 9.6,
+      "avgHr": 88,
+      "maxHr": 168,
+      "minHr": 49,
+      "hrSampleCount": 910,
+      "createdAt": "2026-07-01T20:00:00.000Z",
+      "updatedAt": "2026-07-01T20:00:00.000Z"
+    },
+    {
+      "date": "2026-07-02",
+      "strain": 4.1,
+      "avgHr": 74,
+      "maxHr": 121,
+      "minHr": 48,
+      "hrSampleCount": 940,
+      "createdAt": "2026-07-02T20:00:00.000Z",
+      "updatedAt": "2026-07-02T20:00:00.000Z"
+    }
+  ],
+  "ignoredActivities": [],
+  "settings": {
+    "defaultWeeklyTargetLoad": 4000,
+    "weekStartsOn": "sunday",
+    "goals": { "BJJ": 3, "Lift": 2, "Run": 2 },
+    "maxHeartRate": 190,
+    "restingHeartRate": 60,
+    "bodyWeightKg": 80
+  },
+  "stravaSyncStateMeta": { "syncedCount": 0, "lastSyncedAt": 0 }
+}

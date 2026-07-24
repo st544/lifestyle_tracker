@@ -1,8 +1,8 @@
 # CONTEXT.md
 
-> **Read this first.** It's the cheat sheet for any future Claude session picking up this codebase. Pair it with DESIGN.md (style/animation principles) and ROADMAP.md (what's planned).
+> **Read this first.** It's the cheat sheet for any future Claude session picking up this codebase. Pair it with DESIGN.md (style/animation principles).
 >
-> **Recently shipped** (folded into this doc): hiking-load v3 (energy × structural premium), two-axis auto-difficulty, Strava content-based dedup + detail-endpoint calories + pace-based run subtypes, Health-Connect-biometrics-only + strain recompute/foreground-sync, and load-transparency UI. See [`report.md`](./report.md) for the per-file implementation record.
+> **Recently shipped** (folded into this doc; the spec/report files were removed once done): intervals.icu as the app's **sole** automatic sync source (activities + wellness, full-history backfill, ground-truth biometric overwrite) — Strava and Health Connect have both been **fully removed**, along with Strain and supplement tracking; two ACWR (load-form) cards replace the removed Strain card; the "planned session" holographic panel is now consistent between Calendar → day view and Today. Load model **v5**: Run + BJJ now fold HR-derived (zone-aware) RPE into load, not just calories (Rock Climb got the same in v4). intervals.icu sync is now **replace-on-sync** (an import replaces a matching manual/planned/Strava session but leaves a *user-edited* prior import alone; see the pipeline section), throttled to ≤ once/15 min. Trends gained Acute/Chronic-load (ACWR) weekly charts; the mobile bar/line charts no longer overflow the screen; the Calendar month-swipe is a smooth slide. The web app + cloud sync work is also fully shipped (see its section below).
 
 ## What this app is
 
@@ -16,11 +16,11 @@ Primary user journey:
 
 ## Stack
 
-- **Expo SDK 54** — **development build required** (the `react-native-health-connect` native module is not in the Expo Go sandbox). Was Expo-Go-only until the Health Connect integration landed; see the **Building & running** section below. Day-to-day JS still hot-reloads over `npx expo start --dev-client`.
+- **Expo SDK 54** — a **dev client build** is what's documented/tested (see **Building & running** below; day-to-day JS hot-reloads over `npx expo start --dev-client`). `react-native-health-connect` — the one native module that forced the move off Expo Go — was **removed** (2026-07); the remaining dependency set (reanimated 4 + worklets, `@react-native-community/datetimepicker`, `react-native-svg`, `react-native-calendars`, async-storage) is Expo-Go-compatible in principle, so a straight `npx expo start` may work again. **Not verified this pass** — no device was available to confirm; treat "Expo Go works" as unconfirmed until someone tries it.
 - **React Native 0.81.x**, React 19.1
 - **TypeScript** strict mode
 - **React Navigation v7** (bottom tabs + native stack)
-- **AsyncStorage** as the only persistence layer (no backend, no auth, no Supabase)
+- **AsyncStorage** as the phone's persistence layer and the **primary store**. The old "no backend ever" rule was **deliberately retired** (owner decision, 2026-07): a tiny sync service (Cloudflare Worker + KV, one JSON blob, bearer token) plus a companion web dashboard were added — see the "Web app + cloud sync" section. The phone stays local-first and fully functional offline; the backend is a sync mailbox, not a source of truth.
 - **react-native-reanimated v4** for all animation work, paired with **`react-native-worklets`** as a required peer dep (see "Critical setup facts" — both must be installed together or the app crashes at startup)
 - **react-native-svg** for charts, triforce shapes, particles
 - **expo-haptics**, **expo-linear-gradient** for feel
@@ -38,20 +38,20 @@ Primary user journey:
 ├── package.json               # main: "index.ts"; SDK 54 versions
 ├── app.json                   # newArchEnabled: true
 ├── tsconfig.json
-├── CONTEXT.md  DESIGN.md  ROADMAP.md  README.md   # (the old CLAUDE_HIKING_LOAD_PROMPT / HEALTH_CONNECT / DEV_BUILD_GUIDE / *_KICKOFF docs were folded into this file once built)
+├── CONTEXT.md
 └── src/
-    ├── types.ts               # Session, Template, Settings, DailyLog, WeeklyChecklist, DailyInsight, SUPPLEMENTS
+    ├── types.ts               # Session (incl. source/externalId/importSig import-provenance), Template, Settings, DailyLog, WeeklyChecklist, DailyInsight
     ├── theme.ts               # colors, typeColors, typeIcons, zelda palette, rupeePalette
     ├── defaults.ts            # TYPE_DEFAULTS, QUICK_ADD_TYPES, ALL_TYPES
     ├── dates.ts               # weekRange, toDateString, formatTime, etc.
     ├── load.ts                # calculateLoadScore, calculateWeeklyLoad, getLoadZone, isRecoveryType
+    ├── merge.ts               # mergeCollection/mergeStores — LWW + delete-preserving reconciliation shared by phone pull and web push
     ├── streaks.ts             # calculateStreak (consecutive weeks hitting a per-type goal)
     ├── wellness.ts            # calculateWellness, wellnessBand — composite 0-100 from HRV/sleep/load (load comes from ACWR)
     ├── hrv.ts                 # rollingHrvBaseline + rollingRestingHrBaseline (extracted here so wellness.ts ↔ load-form.ts don't form an import cycle)
     ├── readiness.ts           # calculateReadiness, readinessBand — forward-looking 0-100 weighted 50/35/15 toward recovery/sleep/load; recovery = HRV-trend, falling back to resting-HR when no HRV
-    ├── strain.ts              # computeDailyStrain, strainBand — Whoop-style 0-21 all-day cardio load from HC HR samples (zone-weighted, log-shaped). INDEPENDENT of load/readiness
-    ├── rpe.ts                 # estimateRpe, inferRunSubtype — RPE from duration + avg/max HR vs user's max HR setting
-    ├── csv.ts                 # parseCsv — column auto-detection + row coercion for HRV/sleep/supplement import
+    ├── rpe.ts                 # estimateRpe, inferRunSubtype, inferRunSubtypeFromStats — RPE + run-subtype inference shared by intervals-icu-sync
+    ├── csv.ts                 # parseCsv — column auto-detection + row coercion for HRV/sleep import
     ├── wellness-insight.ts    # generateWellnessInsight — rule-based 7-day analysis (headline + body + tone, no API call)
     ├── load-form.ts           # calculateLoadForm — ACWR (acute:chronic workload ratio) with HRV/sleep-aware recovery penalty
     ├── toast.ts               # Module-level toast singleton API — `toast.show / success / error / warn / info` from anywhere
@@ -63,11 +63,10 @@ Primary user journey:
     ├── api/
     │   ├── anthropic.ts       # callAnthropic (fetch-based; no SDK), INSIGHT_MODEL constant
     │   ├── insights.ts        # generateDailyInsight — builds 14-day prompt, calls Claude w/ structured outputs, caches by target date
-    │   ├── strava.ts          # Strava OAuth + activity list (fetch-based; manual-paste auth flow)
-    │   ├── strava-sync.ts     # syncStravaActivities — pulls new activities, dedupes, maps to Session via RPE estimator
-    │   ├── usda.ts            # USDA FoodData Central search (fetch-based) — searchFoods + scaleMacros (per-100g)
-    │   ├── health-connect.ts  # Guarded wrapper over react-native-health-connect (Android-only, no-op elsewhere): isAvailable/init/permissions/typed reads
-    │   └── health-connect-sync.ts # syncHealthConnect — read since HWM, dedup on record id, map exercise→Session, upsert HRV/sleep/restingHr (mirrors strava-sync)
+    │   ├── activity-map.ts    # mapActivityTypeString/defaultIntensityForType/parseLocalDate/parseLocalTime — shared by intervals-icu-sync (name-first, Garmin-label-aware mapping)
+    │   ├── intervals-icu.ts   # intervals.icu API client (basic auth, athlete 0, activities + wellness) — the app's ONLY automatic sync source
+    │   ├── intervals-icu-sync.ts # syncIntervalsIcu — activities→Sessions (fingerprint + fuzzy dedup, full-history backfill) + wellness→DailyLogs (all 4 fields ground-truth overwrite)
+    │   └── usda.ts            # USDA FoodData Central search (fetch-based) — searchFoods + scaleMacros (per-100g)
     ├── components/
     │   ├── Section.tsx        # Section header + Card container
     │   ├── Pill.tsx           # Animated chip with press scale + haptic
@@ -78,17 +77,16 @@ Primary user journey:
     │   ├── AnimatedNumber.tsx # TextInput-as-animated-text trick (reanimated v4)
     │   ├── TriforceBurst.tsx  # Particle burst — triforces, rupees, sparks
     │   ├── TriforceIcon.tsx   # Static 3-triangle Triforce SVG
-    │   ├── CelebrationOverlay.tsx # Modal "ACHIEVEMENT UNLOCKED" with triforce + burst
+    │   ├── CelebrationOverlay.tsx # Modal "ACHIEVEMENT UNLOCKED": gold-gradient-framed card, rotating ray-burst behind the triforce, one-shot shine sweep + burst (all transform/opacity)
     │   ├── SaveCheckmark.tsx  # SVG-stroke-drawn check inside a pulsing ring
     │   ├── TypewriterText.tsx # Char-by-char text reveal (JS setInterval, fine for short strings)
     │   ├── FadeInView.tsx     # Reanimated fade + slide-up with optional spring
     │   ├── AnimatedTabIcon.tsx# Outline→FILLED glyph swap on focus + tinted pill w/ hairline border + spring bounce
     │   ├── WellnessRing.tsx   # Circular SVG gauge for wellness score with animated draw + count-up
-    │   ├── SupplementsRow.tsx # 4 toggle buttons: creatine / greens / electrolytes / protein
-    │   ├── DailyLogRow.tsx    # Inline daily-log row on Today (HRV / sleep / supplements / wellness ring)
+    │   ├── DailyLogRow.tsx    # Inline daily-log row on Today (HRV / sleep / wellness ring). Re-seeds its inputs on `[log?.date, log?.hrv, log?.sleepQuality]` (NOT just date) so a sync landing mid-session shows up without leaving the screen — skips re-seeding a field that's currently focused so it never clobbers an in-progress keystroke.
     │   ├── DailyInsightCard.tsx  # Gold-trimmed card showing Claude's recommendation for tomorrow (sparkles icon, not Triforce)
     │   ├── TrainingReadinessCard.tsx # Front-page card: ring + Recovery(HRV or Rest HR)/Sleep/Load lines with trend arrows + verdict
-    │   ├── StrainCard.tsx     # Front-page card: today's strain 0-21 (band color) + 7-day avg + bar; taps through to Trends
+    │   ├── AcwrCard.tsx       # Load form (ACWR) card — band/Acute/Chronic/Ratio/verdict + info modal. Shared by TodayScreen (today's rolling reading, replaces the removed StrainCard) and WeekScreen (both the as-of-week-end AND rolling-today variants)
     │   ├── DurationInput.tsx  # Side-by-side hours + minutes inputs; stores decimal hours
     │   ├── PulseNumber.tsx    # Static text that pulses (scale 1→1.18→1) on value change. NO count-up — replaces AnimatedNumber for stat counts
     │   ├── LineChart.tsx      # Multi-series SVG line chart with tap-to-show tooltip, dual y-axis overlay, null-tolerant gaps
@@ -97,28 +95,39 @@ Primary user journey:
     │   ├── DurationDropdown.tsx # Hours+minutes dropdown (Modal + ScrollView) for hiking duration entry
     │   ├── FoodSearchModal.tsx  # USDA food search → pick → set grams → confirm; used by Nutrition + RecipeBuilder
     │   ├── WeekDaysRing.tsx     # Tiny SVG progress ring (days trained this week) used in the Today hero
-    │   ├── HolyMoonlightSword.tsx # Animated SVG emblem under the Today date — HMS *transformed greatsword* form: two-handed iron hilt + heavy cruciform guard + moon-gem (left), short steel ricasso, then a BROAD translucent cyan moonlight blade (dark steel spine, bright animated core, hot layered leading edge, tip flare), breathing aura + counter-phase shimmer + frost motes. 320×70 viewBox, scales to row width.
-    │   └── PlannedSessionModal.tsx # Styled bottom-sheet for a Planned session (replaces the native Alert): session load + weekly-load jump + LoadBar + animated Mark completed (SaveCheckmark + TriforceBurst)
+    │   ├── HolyMoonlightSword.tsx # PURE-VECTOR animated SVG emblem under the Today date (no bitmap — the old assets/moonlight-sword.png is unused). Design iterated against rasterized renders: LUMINOUS translucent greatsword blade (hot graded leading edge, soft trailing edge, fuller groove — deliberately NO dark inner core, it reads as a hole on the dark UI), compact crescent-horn guard whose moon gem spills light into the blade base, wrapped grip + ring pommel, star-flared tip, layered breathing aura + frost motes. 320×70 viewBox, scales to row width. Perf: geometry is static; exactly TWO group opacities animate (aura breathe + counter-phase core shimmer) on the UI thread — do not add per-frame transforms here.
+    │   └── PlannedSessionModal.tsx # Styled bottom-sheet ("holographic panel") for a Planned session (replaces the native Alert): session load + weekly-load jump + LoadBar + animated Mark completed (SaveCheckmark + TriforceBurst). Used identically from Calendar → DayDetailScreen AND from Today's "Planned today" list (`actionSession` state pattern) — tapping a planned session always opens this, never the plain edit screen.
     └── screens/
-        ├── TodayScreen.tsx        # hero: date + glowing HolyMoonlightSword (left), streak flame chip + days-ring + Goals/Backfill/⚙ (right); TrainingReadinessCard, DailyLogRow, DailyInsightCard, Quick add, sessions, This week, Nutrition panel (last); pull-to-refresh burst
-        ├── CalendarScreen.tsx     # month view w/ custom day cells (original-size activity dots); each day's WELLNESS score renders as a small square (un-rounded) NEON-outlined tint around the date number (not a dot); today marker gated to the active month (no square dupe on adjacent months); streak chips with a continuous gradient sheen; milestone overlay (4/12/26/52 weeks)
-        ├── DayDetailScreen.tsx    # tap a day → quick-add; tapping a PLANNED session opens PlannedSessionModal (styled sheet: load + weekly-load jump + animated Mark completed)
+        ├── TodayScreen.tsx        # hero: date + glowing HolyMoonlightSword (left), streak flame chip + days-ring + Goals/Backfill/⚙ (right); TrainingReadinessCard, DailyLogRow, AcwrCard (today's rolling ACWR — replaces the removed StrainCard), DailyInsightCard, Quick add, sessions (planned taps open PlannedSessionModal), This week, Nutrition panel (last); pull-to-refresh burst
+        ├── CalendarScreen.tsx     # month view — `CalendarList` (horizontal, pagingEnabled) so month swipes are a smooth native slide, not a jump-cut; custom day cells (original-size activity dots); each day's WELLNESS score renders as a small square (un-rounded) NEON-outlined tint around the date number (not a dot); today marker gated to the active month; streak chips with a continuous gradient sheen; milestone overlay (4/12/26/52 weeks)
+        ├── DayDetailScreen.tsx    # tap a day → quick-add; ‹ › day-stepper row (+ "Today" jump chip) at the top — date is LOCAL STATE seeded from the route param, everything keys off it; tapping a PLANNED session opens PlannedSessionModal (styled sheet: load + weekly-load jump + animated Mark completed)
         ├── AddTabScreen.tsx       # tiles per type, "Plan a session", templates list
         ├── AddSessionScreen.tsx   # one-screen form with live load preview, save morphs into checkmark + triforce burst
-        ├── WeekScreen.tsx         # totals, animated LoadBar, meal-prep checkbox, workout/recovery/miles, counts by type — week navigator; tapping the **Target** stat opens a modal to edit the global weekly load target (applies to every week)
-        ├── TrendsScreen.tsx       # 4/8/12/26-week bar charts: load, sessions, minutes, miles, per-activity
+        ├── WeekScreen.tsx         # totals, animated LoadBar, meal-prep checkbox, workout/recovery/miles, counts by type — week navigator; two `AcwrCard`s (as-of-displayed-week's-end, and an always-rolling last-7-days reading); tapping the **Target** stat opens a modal to edit the global weekly load target (applies to every week)
+        ├── TrendsScreen.tsx       # 4/8/12/26-week charts: weekly load + Acute-load(ACWR) + Chronic-load(ACWR), sessions, minutes, miles, per-activity, wellness. Bar/line charts measure an INNER view for the SVG width (measuring the padded card overflowed the plot off the right edge)
         ├── BackfillScreen.tsx     # last 7 days with one-tap quick-add per type
         ├── GoalsScreen.tsx        # GOALS ONLY now: per-activity weekly minimums, weekly load target, daily calorie goal (+ link to Settings)
-        ├── SettingsScreen.tsx     # device/integration settings: week-starts-on, max/resting HR, body weight, Strava, Health Connect (Android-only row), CSV import, export, restore-from-JSON, USDA key, Anthropic key
-        ├── HealthConnectSetupScreen.tsx # Android: HC availability/grant-permissions/sync-now/last-synced/open-settings/auto-sync toggle (mirrors StravaSetup)
+        ├── SettingsScreen.tsx     # device/integration settings: week-starts-on, max/resting HR, body weight, intervals.icu sync (the sole automatic data source), CSV import, export, restore-from-JSON, USDA key, Anthropic key
         ├── JsonImportScreen.tsx   # restore a full JSON export into this install (for the Expo Go → dev-build migration)
-        ├── DailyLogScreen.tsx     # Full modal for HRV / sleep / supplements / notes — supports past dates via the date picker
-        ├── StravaSetupScreen.tsx  # One-time Strava OAuth setup (manual-paste flow), shows connection status, sync-now / disconnect
+        ├── DailyLogScreen.tsx     # Full modal for HRV / sleep / notes — supports past dates via the date picker
         ├── CsvImportScreen.tsx    # Pick a CSV file OR paste text → auto-detect columns → preview → bulk upsert daily logs
         ├── WellnessScreen.tsx     # 7-day HRV / sleep duration / sleep quality charts + rule-based wellness insight (headline+body)
         ├── ReadinessScreen.tsx    # Tap-to-open from TrainingReadinessCard. Line graph of readiness over time (14/30/60/90d) + day list to drill in
         ├── NutritionScreen.tsx    # Daily food log — total vs goal, burned, macros, entries, recipe quick-add (Food button on Today)
         └── RecipeBuilderScreen.tsx # Build a reusable recipe from USDA-searched ingredients with live summed totals
+├── metro.config.js             # blockList excludes web/ and worker/ from the Metro bundle (anchored regex — see "Web app + cloud sync")
+├── scripts/
+│   ├── check-pure-core.mjs     # guards that the 13 shared pure modules stay RN/expo-free (web/ imports them directly) — `strain` removed from the list, module deleted
+│   └── merge.test.ts           # unit tests for src/merge.ts's LWW + resurrection-guard reconciliation
+└── web/                        # Vite + React + TS dashboard — separate npm project, NOT part of the Expo bundle
+    ├── package.json  vite.config.ts  tsconfig.json  index.html
+    ├── scripts/                 # parity.test.ts (+ fixtures/) — score-parity proof against the phone's pure modules
+    └── src/
+        ├── data/                # store.ts (AppStore + parseExport), StoreContext.tsx (useStore + upsertSession/upsertDailyLog/pushToCloud), cloudSync.ts (pull config/client), cloudPush.ts (write-back push-merge client), uid.ts (id generator, RN-storage-free copy)
+        ├── components/          # FileLoader, CloudSyncPanel, Ring, LoadBarWeb, DayNav, ScoreBreakdown, ReadinessCard, WellnessCard, WeekSection, DayPanel, Modal, SessionEditor, DailyLogEditor
+        ├── views/                # Dashboard (Readiness+Wellness cards + WeekSection), YearCalendar (hover tooltip + DayPanel), Trends, SessionsTable
+        ├── theme-vars.ts         # publishes @app/theme colors as CSS custom properties
+        └── App.tsx  main.tsx  styles.css
 ```
 
 ## Critical setup facts
@@ -130,17 +139,17 @@ Primary user journey:
 - **`newArchEnabled: true`** in app.json. Reanimated 4 requires the new architecture.
 - **`react-native-worklets` is a required peer dep of reanimated 4.** It must be in `package.json` AND `npm install`-ed AND referenced by the babel plugin. Missing it produces `installTurboModule called with N arguments` at startup. `npx expo install --fix` does NOT add missing peer deps — you must add it to `package.json` manually. Note that you also cannot use reanimated v3 on Expo Go SDK 54 (we tried) — Expo Go's bundled native module is v4, so a v3 JS package crashes with `NullPointerException at NativeProxy.initHybrid`. The only viable Expo Go config is the full v4 stack: reanimated 4 + worklets + new arch + the v4 babel plugin.
 
-## Building & running (dev build required)
+## Building & running
 
-Health Connect is a native module → **no Expo Go.** You build a custom dev client once, then iterate over Metro.
+**The dev-client requirement is gone** — `react-native-health-connect` was the only thing forcing it, and it's been removed (both JS and native: `app.json`'s plugins/permissions and `package.json`'s dependency). `npx expo start` in plain Expo Go should work again; this has **not been verified on-device this pass** (no device available) — try it, and if it works, this section can be simplified further. Until confirmed, the dev-build path below still works and remains documented:
 
 - **Dev build** (`eas build --profile development --platform android`, `developmentClient: true`) → connects to Metro. Run `npx expo start --dev-client`, open the dev-build app, **`r` / fast-refresh work.** Use this for coding.
 - **Preview/standalone build** (`eas build --profile preview --platform android`, `eas.json` forces `buildType: apk`) → JS **bundled in**, runs on its own, **no Metro / no reload.** Use this for day-to-day use. Rebuild + reinstall to update.
 - Same package id ⇒ installing one **replaces** the other (they're the same app to Android).
 - **Install via the EAS build URL/QR on the phone**, not `adb` (no local Android SDK needed). The `adb ENOENT` error is only the optional local-install step or a stray `expo run:android`; the cloud build itself is fine — grab the APK from `eas build:list` / expo.dev.
-- **Rebuild only for NATIVE changes** (new module, `app.json` plugins/permissions, app name/icon, `minSdkVersion`). Everything JS hot-reloads.
-- **Fresh AsyncStorage sandbox per install** → re-enter API keys (Anthropic / Strava / USDA) + body weight / max-HR / resting-HR, and use **Settings → Restore from JSON** to bring history over (`importAllFromJson`).
-- Native gotchas (all already wired in `app.json`): `minSdkVersion 26` (`expo-build-properties`), the HC **permission delegate** plugin (`plugins/with-health-connect-delegate.js` — else "Grant permissions" hard-crashes) and **Android-14 rationale** plugin (`plugins/with-health-connect-rationale.js` — else the app is invisible to Health Connect), and `expo-font` (icons crash outside Expo Go without it).
+- **Rebuild only for NATIVE changes** (new module, `app.json` plugins/permissions, app name/icon, `minSdkVersion`). Everything JS hot-reloads. Removing Health Connect WAS a native change — the phone needs a fresh EAS build + reinstall before the old HC permission prompts/rows actually disappear from the OS's perspective; `npx expo prebuild --platform android` was used locally (then discarded — this repo stays managed-workflow, no committed `android/`) to confirm the trimmed `app.json` plugin list still generates cleanly.
+- **Fresh AsyncStorage sandbox per install** → re-enter API keys (Anthropic / intervals.icu / USDA) + body weight / max-HR / resting-HR, and use **Settings → Restore from JSON** to bring history over (`importAllFromJson`).
+- **`expo-font`** remains a required plugin (icons crash outside Expo Go without it). The former HC-only native gotchas (`minSdkVersion 26`, the permission-delegate/rationale plugins) are gone along with Health Connect — `expo-build-properties`/`minSdkVersion 26` was left in place (harmless, and reverting it is its own native change) but no longer serves any HC-specific purpose.
 
 ## Storage keys
 
@@ -149,18 +158,15 @@ Health Connect is a native module → **no Expo Go.** You build a custom dev cli
 | `training_sessions` | `Session[]` |
 | `training_templates` | `Template[]` |
 | `training_settings` | `Settings` (defaults: target 4000, weekStartsOn 'sunday', goals {BJJ:3, Lift:2, Run:2}, maxHeartRate 190, restingHeartRate 60, bodyWeightKg 80, optional `anthropicApiKey`) |
-| `training_daily_logs` | `DailyLog[]` — one record per date with HRV / sleep / supplements / notes |
+| `training_daily_logs` | `DailyLog[]` — one record per date with HRV / sleep / notes |
 | `training_weekly_checklists` | `WeeklyChecklist[]` — meal-prep done per week (keyed by week-start date) |
 | `training_daily_insights` | `DailyInsight[]` — Claude's recommendations, capped at last 60 entries, keyed by target date (tomorrow) |
-| `training_strava_tokens` | `StravaTokens` — `{accessToken, refreshToken, expiresAt, athleteId, athleteName}` |
-| `training_strava_sync_state` | `{syncedIds: number[], lastSyncedAt: number}` — dedup set capped at 5000, high-water-mark unix seconds for incremental sync |
-| `training_health_connect_sync_state` | `{syncedRecordIds: string[], lastSyncedAt: number}` — HC record-id dedup set (cap 5000), high-water-mark unix **milliseconds** |
+| `training_intervals_icu_sync_state` | `{lastSyncedAt: number, lastAutoSyncAt?: number}` — activity high-water-mark (unix **seconds**) + last automatic-sync time (unix **ms**, throttles app-focus syncs to ≤ once / 15 min). Dedup is externalId + replace-based (see the intervals.icu pipeline), not this ledger |
 | `training_last_seen_streaks` | `Record<SessionType, number>` — used for milestone detection on Calendar focus |
 | `training_last_seen_weekly_pct` | `number` — used for pull-to-refresh celebration on Today |
 | `training_food_entries` | `FoodEntry[]` — logged foods (one per item eaten), keyed by date |
 | `training_recipes` | `Recipe[]` — reusable named recipes (ingredient list + summed macros) |
-| `training_strain` | `StrainDay[]` — one record per date `{date, strain, avgHr?, maxHr?, minHr?, hrSampleCount?, createdAt, updatedAt}`. The daily aggregate (0-21) + a daily HR summary; raw HR samples are not stored. Written by the Health Connect sync; independent of `training_daily_logs` and the load pipeline. |
-| `training_ignored_activities` | `IgnoredActivity[]` `{fingerprint, date, type, createdAt}` — activities the user **permanently deleted**; Strava sync skips any incoming activity whose `sessionFingerprint` matches, so it's never re-imported. Written by `deleteSessionPermanently`. |
+| `training_ignored_activities` | `IgnoredActivity[]` `{fingerprint, date, type, createdAt}` — activities the user **permanently deleted**; intervals.icu sync skips any incoming activity whose `sessionFingerprint` matches, so it's never re-imported. Written by `deleteSessionPermanently`. |
 
 `seedDefaultsIfEmpty()` runs on TodayScreen mount and drops in 5 default templates if `training_templates` is empty.
 
@@ -175,8 +181,8 @@ loadScore = baseEnergyEquivalent × stressMultiplier
 `baseEnergyEquivalent` is **actual active calories when known** (`session.activeCalories`), otherwise an activity-specific calorie-equivalent estimate. `calculateLoadScore(input, bodyWeightKg?)` takes the user's body weight (from `Settings.bodyWeightKg`, default `DEFAULT_BODY_WEIGHT_KG = 80`) for the MET-based fallbacks. Storage (`addSession`/`updateSession`) reads `bodyWeightKg` from settings and recomputes `loadScore` whenever any load-relevant field changes (type/subtype/duration/intensity/activeCalories/hikingDifficulty/packWeightLbs).
 
 Per-activity rules. **Hiking uses the v3 model (energy × progressive structural premium); others are v2/unchanged.**
-- **BJJ** *(unchanged)*: calories if known, else `duration × RPE × 0.85`. Mult by subtype: Technique only 1.00 · Normal class 1.10 · Hard sparring 1.20 · Open mat 1.20 · Competition class 1.30.
-- **Run**: `activeCalories × runImpactMultiplier`. No calories → estimate `round(bodyWeightKg × MET × hours)` (METs 8.0–11.0 by subtype). Mult (capped **1.40**): Easy/Zone 2 0.90 · Long easy run 1.00 · Tempo 1.10 · Intervals 1.20 · Race/time trial 1.30 · Trail run 1.10 · Hilly run 1.15 · Downhill-heavy run 1.20. Strava subtype inferred from pace (≤6:30/mi → Race; 6:30–7:30 → Intervals; 7:30–8:30 → Tempo; >8:30 → Easy/Zone 2), distance (≥11 mi → Long easy), elevation (≥150 ft/mi → Hilly), or sport_type (TrailRun → Trail run).
+- **BJJ** *(v5 — RPE now applies when calories are known)*: calories if known → `calories × clamp(subtypeMult + intensityLoadAdjustment(rpe), 0.85, 1.60)`; no calories → `duration × RPE × 0.85 × subtypeMult` (RPE already in the base, so no double-count). Subtype mult: Technique only 1.00 · Normal class 1.10 · Hard sparring 1.20 · Open mat 1.20 · Competition class 1.30.
+- **Run** *(v5 — RPE now applies)*: base = `activeCalories`, else `round(bodyWeightKg × MET × hours)` (METs 8.0–11.0 by subtype); `load = base × clamp(subtypeMult + intensityLoadAdjustment(rpe), 0.80, 1.60)`. Subtype mult (base, capped **1.40**): Easy/Zone 2 0.90 · Long easy run 1.00 · Tempo 1.10 · Intervals 1.20 · Race/time trial 1.30 · Trail run 1.10 · Hilly run 1.15 · Downhill-heavy run 1.20. **Why v5:** calories alone rated a zone-5 interval run like an easy jog — the subtype pace band can't see effort. `intensityLoadAdjustment(rpe)` (in `load.ts`, wider swing than lifting's: RPE10 +0.40 … 5 neutral … 1 −0.12) folds HR-derived RPE in; RPE itself is zone-aware at import. Subtype is still inferred from pace (≤6:30/mi → Race; 6:30–7:30 → Intervals; 7:30–8:30 → Tempo; >8:30 → Easy/Zone 2), distance (≥11 mi → Long easy), elevation (≥150 ft/mi → Hilly), or type (TrailRun → Trail run) — `inferRunSubtypeFromStats` in `src/rpe.ts`.
 - **Lift**: `round(bodyWeightKg × MET × hours) × finalMultiplier` (uses calories instead of the MET estimate if provided). `finalMultiplier = baseMult + rpeAdjustment`, capped **1.45**. [MET, baseMult]: Maintenance/easy [3.5, 1.05] · Normal lift [4.5, 1.15] · Heavy upper [5.0, 1.20] · Heavy lower [5.5, 1.30] · Heavy full body [5.5, 1.25] · Kettlebell [5.5, 1.15] · Circuit [5.8, 1.10]. RPE adj (per-RPE, monotonic): 1 −0.12 · 2 −0.10 · 3 −0.08 · 4 −0.05 · 5 −0.02 · 6 0 · 7 +0.05 · 8 +0.08 · 9 +0.12 · 10 +0.16 (RPE 0/unset → 0). Final lifting multiplier still capped at 1.45.
 - **Hiking** *(v3 — energy × progressive structural premium)*: `load = energyBase × structuralMult × intensityMult`.
   - `energyBase` (Method 1 = calories present): `clamp(activeCalories, 0.6×workKcal, 1.6×workKcal)`. Method 2 (no calories): `workKcal`. Method 3 (no distance/elevation): `workKcal` with a difficulty-implied elevation proxy.
@@ -186,16 +192,16 @@ Per-activity rules. **Hiking uses the v3 model (energy × progressive structural
   - **Difficulty** is auto-classified from distance + elevation via `classifyHikingDifficulty()` (exported from `load.ts`): two-axis model (vertical severity V + distance severity Dd; `steepExtreme ≥ 375 ft/mi` → Very hard, which is what makes a short relentless scramble like Breakneck Ridge "strenuous"). Thresholds (in code) were **fitted to AllTrails ratings** (Devil's Half Acre, Mount Beacon, Indian Head, Breakneck); the Hilly/Moderate/Easy boundaries are lightly calibrated and tunable. Used for display + as a manual fallback when distance/elevation are missing (Method 3); does NOT add a load multiplier in Methods 1/2 (elevation is already in the base).
   - Scale check: Epic 25.6 mi/4,249 ft/15 lb → ~6,720; Tammany 3.7 mi/1,217 ft → ~790; Moderate 6 mi/1,200 ft → ~1,170; Short flat 3 mi/200 ft → ~310.
   - `Session.steps` (optional) is captured/displayed for hikes (manual entry in AddSessionScreen) but is **not** used in the load calc — distance already covers it; steps is a display field only.
-- **Rock Climb** *(unchanged)*: calories if known, else `bodyWeightKg × session-adjusted MET × hours`. [MET, mult]: Casual [3.5, 1.00] · Top rope/moderate [4.0, 1.05] · Bouldering [5.0, 1.20] · Hard bouldering [5.5, 1.30] · Limit [6.0, 1.35].
+- **Rock Climb** *(v4 — RPE now applies)*: calories if known, else `bodyWeightKg × session-adjusted MET × hours`, × `clamp(subtypeBaseMult + liftRpeAdjustment(rpe), 0.85, 1.45)`. [MET, base mult]: Casual [3.5, 1.00] · Top rope/moderate [4.0, 1.05] · Bouldering [5.0, 1.20] · Hard bouldering [5.5, 1.30] · Limit [6.0, 1.35]. **Bug fixed in v4:** RPE previously had zero effect on climbing load (fixed base multiplier only) — every other RPE-aware activity already adjusted for it. Reuses the same per-RPE curve as Lift (`liftRpeAdjustment` in `load.ts`) rather than a separate table.
 - **Recovery types** *(unchanged)* (Sauna/Cold Plunge/Sauna+Cold/Mobility): low MET × small multiplier. **Rest = 0**.
 
 Legacy subtype names (`Normal Class`, `Zone 2`, `Long Run`, `Maintenance`, `Upper`, `Lower`, `Full Body`, `Top Rope`, `Lead`, `Casual`, etc.) are still recognized by the multiplier switches, so old stored sessions keep calculating.
 
 Rules that still hold: do **not** use raw `RPE × duration` as the final score. Only `date`, `type`, `durationMinutes`, `status` are required.
 
-**Migration:** `migrateLoadScoresIfNeeded()` (in `storage.ts`, run on TodayScreen mount, gated by `Settings.loadModelVersion` vs `CURRENT_LOAD_MODEL_VERSION`) recomputes every existing session's `loadScore` whenever the model version is bumped. **v1** = initial calorie/MET model; **v2** = hiking additive-bonus + expanded run types + lifting RPE; **v3** = hiking energy×structural-premium model (current).
+**Migration:** `migrateLoadScoresIfNeeded()` (in `storage.ts`, run on TodayScreen mount, gated by `Settings.loadModelVersion` vs `CURRENT_LOAD_MODEL_VERSION`) recomputes every existing session's `loadScore` whenever the model version is bumped. **v1** = initial calorie/MET model; **v2** = hiking additive-bonus + expanded run types + lifting RPE; **v3** = hiking energy×structural-premium model; **v4** = Rock Climb RPE adjustment; **v5** = Run + BJJ fold HR-derived RPE/intensity into their multiplier (current).
 
-> ⚠️ **MUST DO when changing any per-activity load formula in `load.ts`: bump `CURRENT_LOAD_MODEL_VERSION` in `storage.ts`.** Otherwise historical sessions keep their old stored `loadScore` and you get a mixed scale across Trends/ACWR. (This was missed when v3 first shipped — sessions only recompute on edit/re-import until the version is bumped. Current value: **3**.) The recompute only changes activities whose formula changed (v3 = hikes only); everything else is idempotent.
+> ⚠️ **MUST DO when changing any per-activity load formula in `load.ts`: bump `CURRENT_LOAD_MODEL_VERSION` in `storage.ts`.** Otherwise historical sessions keep their old stored `loadScore` and you get a mixed scale across Trends/ACWR. (This was missed when v3 first shipped — sessions only recompute on edit/re-import until the version is bumped. Current value: **4**.) The recompute only changes activities whose formula changed (v4 = Rock Climb sessions only); everything else is idempotent.
 
 > **Note on magnitude:** the v3 hiking model targets ~6–7k for an epic hike (25 mi/4,000 ft), down from ~10k in v2; the 4000 weekly target is unchanged. The energy coefficients aren't fudged — `E_DIST 0.6` ≈ 0.5 kcal/kg/km × ~1.25 trail-terrain and `E_ELEV 0.0095` ≈ 23% climbing efficiency reproduce an independent Pandolf-style estimate (the example hike's watch calories, ~3,185, matched ~3,200). Hiking energy tracks **work** (distance + elevation + mass), not elapsed time — which is why a long/slow hike can show a low kcal/hr yet a correct total, and why duration is excluded from the model.
 
@@ -242,7 +248,7 @@ Shown on WeekScreen below the LoadBar / totals card. Past weeks show the ratio a
 
 ## Export
 
-`exportAllAsJson()` in `storage.ts` returns a single JSON dump with all training data. **Strips** `anthropicApiKey`, `stravaClientId`, `stravaClientSecret`, and the Strava tokens — the export is for backup/portability, not credential leakage. Exposed via a button in Goals & Settings using `expo-sharing` + the new `expo-file-system` `File` API.
+`exportAllAsJson()` in `storage.ts` returns a single JSON dump with all training data. **Strips** `anthropicApiKey`, `usdaApiKey`, `cloudSyncToken`, `cloudSyncUrl`, and `intervalsIcuApiKey` — the export is for backup/portability, not credential leakage. Exposed via a button in Goals & Settings using `expo-sharing` + the new `expo-file-system` `File` API.
 
 ## TrainingReadinessCard is the Today hero (merged)
 
@@ -252,7 +258,7 @@ A **sticky banner** (`READINESS XX · BAND`) appears at the top of Today when th
 
 ## Toast system
 
-`src/toast.ts` is a module-level singleton — anything can call `toast.show('Saved')`, `toast.success('...')`, etc. `ToastHost` is mounted ONCE inside the NavigationContainer at the app root, subscribes to the singleton, and animates entries in/out (slide-up + fade via Reanimated). Wired across all action sites: save/delete sessions, mark complete, Strava sync, daily insight refresh, CSV import, settings save, JSON export, Strava connect/disconnect.
+`src/toast.ts` is a module-level singleton — anything can call `toast.show('Saved')`, `toast.success('...')`, etc. `ToastHost` is mounted ONCE inside the NavigationContainer at the app root, subscribes to the singleton, and animates entries in/out (slide-up + fade via Reanimated). Wired across all action sites: save/delete sessions, mark complete, intervals.icu sync, daily insight refresh, CSV import, settings save, JSON export, cloud sync push/pull.
 
 ## Tab bar
 
@@ -267,9 +273,9 @@ A **sticky banner** (`READINESS XX · BAND`) appears at the top of Today when th
 
 The sleep quality field on `DailyLog` is on a **1-100 scale**. It used to be 1-10. There's a one-shot migration in `storage.ts` (`migrateSleepQualityIfNeeded`) gated by `Settings.sleepQualityMigratedToHundred` — values ≤10 get ×10'd on first app run after the upgrade. **Don't re-introduce a 1-10 input** anywhere; both `wellness.ts` and `readiness.ts` now treat the quality value as identity-clamped 0-100.
 
-## CSV import (HRV / sleep / supplements)
+## CSV import (HRV / sleep)
 
-`src/csv.ts` is a dependency-free parser. `CsvImportScreen` either picks a file via `expo-document-picker` + `expo-file-system` or accepts pasted text, then auto-detects columns via regex on the header row (handles common synonyms: `HRV` / `RMSSD`, `Sleep` / `Sleep Hours`, `Quality` / `Sleep Score`, plus per-supplement names). Quality values ≤ 10 are auto-upgraded to the 0-100 scale on import. Sleep duration accepts decimal hours OR split hours+minutes columns. Booleans accept `1/0`, `y/n`, `true/false`, `taken`, `✓`. Date column is required; HRV/sleep/supps are all optional but at least one non-date field must produce a value or the row is skipped.
+`src/csv.ts` is a dependency-free parser. `CsvImportScreen` either picks a file via `expo-document-picker` + `expo-file-system` or accepts pasted text, then auto-detects columns via regex on the header row (handles common synonyms: `HRV` / `RMSSD`, `Sleep` / `Sleep Hours`, `Quality` / `Sleep Score`). Quality values ≤ 10 are auto-upgraded to the 0-100 scale on import. Sleep duration accepts decimal hours OR split hours+minutes columns. Date column is required; HRV/sleep fields are all optional but at least one non-date field must produce a value or the row is skipped. This is now a manual fallback — intervals.icu wellness sync (below) is the automatic, ground-truth path for the same data.
 
 ## Wellness score (composite 0-100)
 
@@ -285,64 +291,43 @@ with missing components renormalized so partial logs don't tank the score.
 - **Sleep score** — 60% hours + 40% quality (0-100). Hours score is **100 only in the 8–9h ideal window**; 7→8h ramps 85→100; **under 7h is penalized** (7→85, 6→63, 5→41…); over 9h mildly penalized.
 - **Load balance** — derived from the **ACWR** (acute:chronic ratio from `load-form.ts`), not % of target. Optimal 0.8–1.3 → 100; fresh (<0.8) → 75–100; high/overreach/spike penalized progressively. **Returns null when there's no chronic baseline yet** (component drops out → wellness uses HRV + sleep only). Uses the recovery-adjusted ratio when present. (`rollingHrvBaseline` lives in its own `src/hrv.ts` module so `wellness.ts` and `load-form.ts` can both use it without an import cycle.)
 
-**No recovery data → no score.** `calculateWellness` returns `score: null` when there's **no HRV AND no sleep** logged (even if load/supplements exist). It deliberately does NOT fall back to a load-only score — on planned future days that read as a misleadingly high ~98. `WellnessRing` renders a muted "—" for null; the Calendar skips the tint; Trends/insights exclude the day. `WellnessBreakdown.score` is therefore `number | null` — guard it in any new consumer.
+**No recovery data → no score.** `calculateWellness` returns `score: null` when there's **no HRV AND no sleep** logged (even if load exists). It deliberately does NOT fall back to a load-only score — on planned future days that read as a misleadingly high ~98. `WellnessRing` renders a muted "—" for null; the Calendar skips the tint; Trends/insights exclude the day. `WellnessBreakdown.score` is therefore `number | null` — guard it in any new consumer.
 
 Color bands come from `wellnessBand()` — **neon palette** — used by the Wellness Ring, Calendar date tint, and the DailyLogScreen breakdown:
 - **85+** Primed `#39FF6A` · **70-84** Ready `#2FE6FF` · **55-69** Steady `#FFE93D` · **40-54** Drained `#FF9A2E` · **<40** Recover `#FF2D6B`
 
-## Strain (independent daily metric, 0-21)
+## intervals.icu sync pipeline (the app's sole automatic source — activities + wellness)
 
-Lives in `src/strain.ts` (pure math) + `src/components/StrainCard.tsx` (Today card) + the Trends "Strain (weekly avg)" bar chart. **Strain is deliberately independent** — it is NOT merged into `loadScore`, `calculateWeeklyLoad`, or ACWR. The user asked for a separate all-day cardiovascular-load number alongside training load/readiness, not a replacement.
+**Why it exists:** Strava paywalled Standard-tier API access ($11.99/mo, June 2026), killing the old activity import (`403 Application Inactive`). intervals.icu — free, donation-funded, an official Garmin Connect partner — replaced it entirely: Garmin → intervals.icu (automatic OAuth sync, ~5 min after watch sync) → app pulls its open personal API. It also fixes the HRV gap Health Connect had: Garmin rarely wrote HRV there, but intervals.icu carries the same overnight rMSSD. Strava and Health Connect sync have both been removed from the codebase — intervals.icu is now the only automatic source, and it is treated as **ground truth**: HRV, resting HR, sleep hours, and sleep quality are all unconditionally overwritten with the intervals.icu value whenever intervals.icu has one for that day (the CSV importer and manual entry remain fallbacks for days intervals.icu never covers).
 
-- **Input:** the `HeartRate` samples already fetched during the Health Connect sync (no extra HC read). `computeAndStoreStrain` in `health-connect-sync.ts` flattens them into `HrSample[]`, groups by **local** date, and calls `computeDailyStrain` per day.
-- **Model:** Whoop-style, log-shaped, time-in-HR-zones. `zoneOf` uses Karvonen %HRR (`maxHeartRate`/`restingHeartRate` from Settings) when reserve > 20, else %max. Each capped inter-sample gap (≤ 5 min) is weighted by its zone (`ZONE_WEIGHTS = [0,0,1,2,4,8]` — **Z1 is weight 0 so resting/sedentary HR doesn't accrue strain**; this was recalibrated from `[0,1,2,4,8,16]`/`FULL_SCALE_LOAD_MIN 320`, which pegged every day at 21), summed to weighted-minutes, then `frac = weightedMin / FULL_SCALE_LOAD_MIN (550)`, `strain = 21·log10(1 + 9·frac)`, clamped 0-21, 1 decimal. `zoneTable()` exposes the per-zone bpm thresholds for the Strain screen.
-- **Storage:** `training_strain` (`StrainDay`) stores the daily aggregate **plus a daily HR summary** (`avgHr`/`maxHr`/`minHr`/`hrSampleCount`, all optional) via `upsertStrainDay(date, strain, hr?)`. Raw per-sample HR is discarded. `summarizeHr()` computes the summary in the same pass as `computeDailyStrain`.
-- **Bands** (`strainBand`): ≥18 All-out `#EF4444` · ≥14 High `#F59E0B` · ≥8 Moderate `#4F8CFF` · >0 Light `#34D399` · else No data `#64748B`.
-- **Cost:** effectively free — reuses fetched samples, O(n) over a day's HR points. Sync returns `strainDays` (count written) alongside `importedSessions`/`importedDailyLogs`.
+Lives in `src/api/intervals-icu.ts` (fetch client, no SDK — same rule as Anthropic/USDA), `src/api/intervals-icu-sync.ts` (the runner), and `src/api/activity-map.ts` (the shared label-mapping helpers, `mapActivityTypeString`/`defaultIntensityForType`/`parseLocalDate`/`parseLocalTime` — relocated out of the deleted `strava-sync.ts`). Triggered from `TodayScreen.load()` on every focus + a "Sync now" button in Settings (which persists the fields first). 60s module-level debounce; `force=true` bypasses.
 
-## Strava sync pipeline
+**Auth/setup:** HTTP Basic, username literal `API_KEY`, password = key from intervals.icu → Settings → Developer; athlete id `0` = "owner of this key", so the key is the only credential. User one-time setup: intervals.icu account → connect Garmin (Settings → Connections) → generate key → paste into app Settings. `Settings.intervalsIcuApiKey` is **stripped from exports** like every other key; `intervalsIcuEnabled` gates all runs.
 
-Lives in `src/api/strava.ts` (HTTP client) and `src/api/strava-sync.ts` (the runner). Activities are pulled and converted to `Session` records automatically on every `TodayScreen` focus.
+- **Activities → Sessions** (`syncIntervalsIcu` part 1): `GET /api/v1/athlete/0/activities?oldest&newest` (dates `YYYY-MM-DD`). **Full-history backfill**: on a user's very first sync, or once for anyone who already had at least one sync before this update (one-shot `Settings.intervalsIcuBackfilledFull` flag), `oldest` is pinned to `EPOCH_DATE = '2010-01-01'` so all historical intervals.icu activities/wellness get pulled in; after that backfill completes the flag is set and normal syncs use the rolling `REFRESH_WINDOW_DAYS = 45` re-scan window (HWM in `training_intervals_icu_sync_state`). Mapping is name-checked first via `mapActivityTypeString(type, name)`: BJJ from "Mixed Martial Arts"/MMA/jiu-jitsu/grappling in the name (checked *before* the generic type-string fallback, since Garmin often reports the type as plain "Workout"), Run from "running" in the name, Hiking from "hike" in the name, Rock Climb from "rock climbing"/"climbing"/"bouldering" in the name, plus sauna/cold-plunge/mobility regexes; the type fallback accepts both short Strava codes ("Run") and spelled-out forms ("Running"/"Trail Running"). **RPE is HR-derived**: `estimateRpeFromZones(icu_hr_zone_times)` first (time-in-zone captures zone-5 bursts an average-HR estimate misses), then `estimateRpe` from avg/max HR, then a type default. Run subtype via `inferRunSubtypeFromStats`→`inferRunSubtype`, hiking `classifyHikingDifficulty(elevFt, miles)`, `calculateLoadScore` at import. Notes prefix `intervals.icu: <name>`.
+  - **REPLACE-ON-SYNC dedup** (not skip-on-dup): every imported session carries a stable `externalId` (`intervals.icu:<activityId>`), a `source: 'intervals.icu'`, and an `importSig` snapshot (content signature via `importSignature()` — excludes id/timestamps/loadScore). Per incoming activity: (1) **prior import of the same activity** (externalId match) — if the user edited it (recomputed `importSignature` ≠ stored `importSig`) it's left untouched; if unmodified it's only re-written when intervals.icu's own data changed. (2) Else a **similar existing session** (same date + type) that is a manual entry, a **Planned** session, or a Strava/legacy import → `replaceSession()` overwrites it in place (preserving id + createdAt) — so a planned run logged for projected load *becomes* the real Garmin run once it syncs. (3) Else added new. Permanently-deleted activities (`getIgnoredFingerprints`) are never re-imported. The `console.warn` line reports new/replaced/refreshed/protected/unchanged/deleted-skip/unmapped counts + the type/name of any unmapped activity (debug a mislabeled one from the Metro log). One-time effect of shipping this: legacy imports (no externalId) get upgraded/refreshed once, applying zone-aware RPE + load v5.
+  - **Throttle:** automatic (app-focus) syncs run at most once per `AUTO_SYNC_INTERVAL_MS = 15 min` (persisted `lastAutoSyncAt` in the sync state, so an app restart doesn't immediately re-sync); a manual "Sync now" passes `force=true` and bypasses it. A plain-deleted (not *permanently* deleted) activity still re-imports on the next sync by design — that's not an extra API call.
+- **Wellness → DailyLogs** (part 2): `GET /athlete/0/wellness` over a `WELLNESS_WINDOW_DAYS = 14` window each sync (HRV/sleep can land late), or the same full-history window during a backfill. **All four fields are ground truth — always overwritten** when intervals.icu has a value: `hrv` (rMSSD ms), `restingHr` (from `restingHR`), `sleepHours` (`sleepSecs`/3600), `sleepQuality` (from `sleepScore`, Garmin 0-100 — NOT the 1-4 subjective `sleepQuality` field). A field is only skipped when intervals.icu itself lacks it for that day — an existing manually-entered value is never preserved over an incoming one. A no-op guard skips the write when nothing changed. Goes through `upsertDailyLog` (merges; notes safe). Wellness failure is caught separately — it can't fail the activity import.
 
-**Auth flow:** manual-paste OAuth (no deep links — works inside Expo Go without scheme registration).
-1. User registers a Strava app at strava.com/api (any callback domain, e.g. `localhost`).
-2. Enters `clientId` + `clientSecret` in the StravaSetupScreen.
-3. Taps "Open Strava login" → system browser opens `https://www.strava.com/oauth/authorize?...`.
-4. After approval Strava redirects to `https://localhost/exchange_token?code=...` which fails to load — user copies the URL.
-5. User pastes the URL (or just the code) back into the app; we extract the `code`, exchange it for `access_token` + `refresh_token` + `expires_at`.
-6. Tokens persisted in `training_strava_tokens`. The shared client_secret stays in `Settings.stravaClientSecret`.
+## Web app + cloud sync (fully shipped)
 
-**Sync:** `syncStravaActivities()` is safe to call from anywhere (returns immediately if not configured). On each call:
-- Refreshes the access token if expiring within 60s
-- Fetches activities over a **rolling re-scan window** — `after = min(lastSyncedAt, now − 45 days)` (`REFRESH_WINDOW_DAYS`; initial backfill = 30 days when never synced) — so an activity deleted locally within ~45 days is re-fetched
-- **Content-based dedup** (`sessionFingerprint`, exported from `storage.ts`): skips an incoming activity ONLY when an **exact-stats copy already exists** locally — `date + startTime + type + duration + miles + elevationGainFeet`. A deleted activity has no match → it re-imports; a present one is skipped → no duplicate. **This replaces the old permanent `syncedIds` ledger** (still persisted for export meta, but no longer used for dedup). Calories are deliberately NOT in the fingerprint — comparing them would force a detail fetch per activity; the fingerprint is summary-derivable, so the detail/calorie fetch below runs only for genuinely new / re-imported activities.
-- **Permanent delete / ignore list:** the AddSessionScreen "Delete Permanently" button calls `deleteSessionPermanently`, which records the session's `sessionFingerprint` in `training_ignored_activities`. Sync skips any incoming activity whose fingerprint is in that set — so a normal Delete lets Strava re-import (source of truth), while Delete Permanently keeps it gone for good.
-- For each new (non-duplicate) activity, fetches the **detail endpoint** (`GET /activities/{id}`, `getActivityById`) to get `calories` (the summary list endpoint omits them)
-- Maps `sport_type` → our `SessionType` (Run/Hiking/Lift/Mobility/Climb), plus name-based overrides for BJJ, climbing, sauna, plunge, mobility. `Hike` → Hiking, preserving distance, elevation gain (m→ft), calories, and auto-difficulty via `classifyHikingDifficulty()`
-- Estimates RPE via `estimateRpe()` from duration + HR vs the user's `Settings.maxHeartRate`
-- Infers Run subtype from pace (min/mi), distance, sport_type, and elevation (see Load math section); falls back to HR-based `inferRunSubtype()`
-- Computes load score and writes a `Session` with `status: 'Completed'` and `notes: "Strava: <activity name>"`
+**Status: Phase 1 (web viewer) shipped 2026-07-02; owner-directed UI redesign shipped 2026-07-03; Phase 2 (worker + phone push + web pull) shipped 2026-07-12; Phase 3 (web write-back) shipped 2026-07-13.** All spec'd phases are shipped — nothing left to implement without new owner-directed scope. The worker (`worker/`) has been verified locally only — the human deploy steps (`wrangler kv namespace create` → `wrangler secret put` → `wrangler deploy`) live in README §3 and must run before real sync (and web write-back) will work. (Executor: update this line if a new phase is scoped.)
 
-**RPE algorithm** (`src/rpe.ts`): five-band map of `%HRmax → base RPE` (2/3/5/7/8/9/10), plus a duration modifier (`±0.5–1`) and a peak-effort bias (`+0.5` when max-HR-in-activity ≥ 95% of user max), clamped to [1, 10]. Returns `undefined` if HR isn't usable so the sync layer can fall back to type-based defaults.
+The owner **deliberately retired** the "local-first, AsyncStorage only, no backend" rule for this work. Shape (hard constraints listed at the end of this section):
 
-**Unmapped activity types** (Ride, Swim, Walk, etc.) are silently skipped.
+- **`web/`** — Vite + React + TS dashboard (desktop-first, dark theme from `src/theme.ts`). **Shipped (Phase 1 + redesign):** drag-drop/file-picker loader for a phone JSON export (`web/src/data/store.ts` + `StoreContext.tsx`; compact loader chip lives in the header once loaded), 4 views —
+  - **Dashboard**: `ReadinessCard` (phone TrainingReadinessCard mirror — ratings `/100` + actual readings + trend arrows + verdict + "TODAY'S READ" smart message/completed-%/load bar, with a ‹ day › stepper) + `WellnessCard` (DailyLogScreen breakdown mirror + logged-values footer, day stepper) + `WeekSection` (full "This Week" tab mirror: ‹ week › navigator + back-to-current, dual-fill load bar, Completed/Planned/Total/Target, 7-day averages, ACWR-at-week-end, activity minutes/miles, meal-prep status, counts by type, completed/planned session lists).
+  - **Year**: 12-month wellness heatmap; hovering a day shows a **fixed floating tooltip** (position: fixed — deliberately never reflows the page; owner explicitly complained about layout shift, do not regress); clicking opens `DayPanel`, a fixed right drawer with the day's scores/log/sessions + that week's summary (‹ › steppers, Escape closes).
+  - **Trends** (recharts) and **Sessions** table w/ CSV export (unchanged from Phase 1).
 
-## Health Connect sync (Android — Garmin → Health Connect → app)
-
-Mirrors the Strava pipeline. `src/api/health-connect.ts` is the guarded native wrapper; `src/api/health-connect-sync.ts` is the runner; `HealthConnectSetupScreen` is the UI. Uses `react-native-health-connect` (v3, Expo config plugin in `app.json`, Android read-permissions declared in `app.json` → `android.permissions`).
-
-> **Build requirement: `minSdkVersion 26`.** `androidx.health.connect` needs API 26+, but Expo's default is 24 → the manifest merger fails (`minSdkVersion 24 cannot be smaller than 26`). Fixed by the **`expo-build-properties`** config plugin in `app.json` (`android.minSdkVersion: 26`). `expo-build-properties` is a build-time-only plugin, not a runtime dep.
-
-> **Discovery trap: Android 14+ permission-usage declaration.** On Android 14+ (Health Connect is part of the OS — e.g. Samsung phones), HC recognizes a client app ONLY if it declares a `VIEW_PERMISSION_USAGE` / `HEALTH_PERMISSIONS` **activity-alias**. The library's bundled plugin only adds the Android-13 `ACTION_SHOW_PERMISSIONS_RATIONALE` intent-filter, so on Android 14 the app **never appears in Health Connect → App permissions** (can't be searched/added) and `requestPermission()` returns empty. Fixed by our local config plugin **`plugins/with-health-connect-rationale.js`** (in `app.json`) which injects the activity-alias targeting MainActivity. Keep BOTH the library's intent-filter (A13) and this alias (A14+). Verified via `npx expo prebuild`.
-
-> **Crash trap: the permission delegate.** The library's bundled Expo plugin only adds the rationale intent-filter — it does **NOT** call `HealthConnectPermissionDelegate.setPermissionDelegate(this)` in `MainActivity.onCreate`, which the native `requestPermission()` requires (it registers the ActivityResultLauncher). Without it, tapping "Grant permissions" hits an uninitialized `lateinit` launcher inside a coroutine → **uncatchable hard crash**. Fixed by our local config plugin **`plugins/with-health-connect-delegate.js`** (registered in `app.json`), which injects the import + delegate call into the generated `MainActivity.kt` at prebuild. Verified via `npx expo prebuild` inspection. Do not remove it from `app.json` plugins.
-
-- **Guarded everywhere:** every wrapper fn no-ops + returns empty on iOS, when the SDK is unavailable, or when the module can't be required (lazy `require` in a try/catch). The app still runs on iOS / non-HC Android with zero crashes and no error-toast spam.
-- **Sync trigger:** `TodayScreen.load()` calls `syncHealthConnect()` on focus, AND App.tsx fires it via an `AppState 'active'` listener whenever the app foregrounds (both gated by `Platform.OS === 'android' && Settings.healthConnectEnabled`). A 60-second debounce inside `syncHealthConnect` prevents hammering HC on rapid foreground/background cycles. Errors are `console.warn`-swallowed.
-- **`syncHealthConnect()`** (returns `{importedDailyLogs, strainDays, skipped}`) — **biometrics only** (exercise sessions come from Strava): `isAvailable → ensureInitialized → getGrantedRecordTypes` (bails if none) → read delta since `lastSyncedAt` (30-day backfill first run) + a full-day HR read for today → dedup on `metadata.id` → write biometrics. **Today's strain is always recomputed from the full local day** (midnight to now) so a second sync never under-counts it.
-- **`recomputeStrain(daysBack)`**: re-reads HC heart-rate history for the last N days and rewrites every `StrainDay` with the current formula. Exposed as a button on `HealthConnectSetupScreen`. Use after a formula calibration change.
-- **Record → app mapping:** `HeartRateVariabilityRmssd` → `DailyLog.hrv`, `SleepSession` duration → `DailyLog.sleepHours` (attributed to wake/end date), `RestingHeartRate` → `DailyLog.restingHr`. HRV/sleep import wins for those fields; `upsertDailyLog` merges so notes/supplements are never clobbered. **Sleep quality** derived from HC sleep stages (`deriveSleepQuality`: 0.6·restorative[deep+REM vs 45%] + 0.4·efficiency); only set when stage data exists. **HRV often isn't written to HC by Garmin** — fall back to manual entry or the CSV importer.
-- **JSON restore:** `importAllFromJson()` in storage + `JsonImportScreen` restore a prior `exportAllAsJson()` dump (non-destructive union by id/date). Built because the dev build has a **fresh AsyncStorage sandbox** — the user re-imports history + re-enters API keys after migrating off Expo Go.
+  Imports the pure logic **directly from `src/`** via a `@app` Vite alias — no monorepo restructuring; `src/` stays exactly where it is. Pure-module set (RN-free, verified): `types, dates, load, load-form, hrv, wellness, readiness, rpe, csv, theme, messages, merge` — guarded by `scripts/check-pure-core.mjs`. `theme-vars.ts` publishes `src/theme.ts` colors as `--color-*` CSS custom properties (don't hardcode palette values in web UI). `vite.config.ts` honors a `PORT` env var. Launch via `.claude/launch.json` (`web-dashboard`, autoPort) or `npm run web:dev` at the repo root.
+  > **Metro-config gotcha (fixed in Phase 1):** the naive blockList pattern `/web[\/\\].*/` matches "web" as a path segment ANYWHERE (e.g. `node_modules/react-native-reanimated/src/layoutReanimation/web/`), breaking the Android bundle. `metro.config.js` anchors the pattern to the escaped absolute repo root instead. If Metro ever fails to resolve a module with "web" or "worker" in its path, check this first.
+  - **Write-back (Phase 3, shipped):** `SessionEditor`/`DailyLogEditor` (modals, `web/src/components/`) create/edit Sessions and DailyLogs — reachable via "+ Add session" / clickable rows in `SessionsTable`, "Edit log" on `WellnessCard`, and an add/edit pair inside `DayPanel`. Saving calls `StoreContext.upsertSession`/`upsertDailyLog` (local mutation) then `pushToCloud()` (`web/src/data/cloudPush.ts`: GET remote → `mergeStores` via `@app/merge` → CAS PUT, bounded retry on 409). **Web still never deletes anything, anywhere** (constraint 6) — only Sessions/DailyLogs are editable, not Templates/FoodEntries/Recipes/Settings.
+- **`worker/`** — Cloudflare Worker + KV: `GET/PUT /store`, one JSON blob (the `exportAllAsJson()` payload), bearer token, `rev` + `If-Match` compare-and-swap, CORS, 4MB body cap. **Shipped (Phase 2)** — `worker/src/index.ts`. GET also returns `updatedAt` (needed by the web pull UI). Verified locally via `wrangler dev` only; not yet deployed — deploy steps in README §3.
+- **Phone** — stays the primary store. `src/api/cloud-sync.ts` has both directions now: `pushCloudSync` (60s debounce, on `TodayScreen.load()` + `AppState` foreground + manual "Push now" in Settings — **shipped Phase 2**) and `pullCloudSync` (**shipped Phase 3**), called immediately BEFORE every push in the app-open flow so freshly-merged web records render. Both directions reconcile the remote blob against local storage via `mergeStores` (`src/merge.ts`) — **the push merges too** (GET full envelope → merge → export → CAS PUT, re-merging on 409 retry; added in the Phase-3 review after finding that a merge-blind push wiped-and-poisoned web records whenever it ran without a preceding pull, e.g. "Push now"). Merge rule: last-write-wins by `updatedAt ?? createdAt`, and a remote-only record is only kept if newer than `Settings.cloudLastPushedAt` (set on every successful push) — otherwise it's something the phone deleted since then, and is deliberately NOT resurrected.
+- **Web pull** — `web/src/data/cloudSync.ts` + `CloudSyncPanel.tsx` (gear icon in the header): pulls the worker's latest snapshot into the same `loadFromJson`/`parseExport` path as file-drop (no second parser), auto-pulls once on mount if a config is saved. **Shipped, Phase 2.**
+- New optional Settings: `cloudSyncUrl`, `cloudSyncToken`, `cloudSyncEnabled` (Phase 2), `cloudLastPushedAt` (Phase 3, the pull-merge resurrection-guard boundary — see `src/merge.ts`'s module doc for the exact rule) — token+url are **stripped from exports** like the other keys.
+- Invariants: the Android app keeps working unchanged; root `tsc --noEmit` covers mobile only (`web`/`worker` excluded); no new deps in the root `package.json`; the math modules are consumed read-only by the web app.
 
 ## Daily AI insight pipeline (Anthropic)
 
@@ -361,7 +346,7 @@ If the user hasn't entered an API key, the card shows a "Set API key" CTA that n
 
 A lightweight food/calorie tracker layered onto the training app. Calories *consumed* complement the per-session `activeCalories` *burned* so the user can see energy balance.
 
-- **Data source:** USDA FoodData Central (`src/api/usda.ts`, fetch-based — same no-SDK pattern as Anthropic/Strava). `searchFoods(query, apiKey)` returns simplified results with macros normalized **per 100 g**; `scaleMacros(per100, grams)` scales to the amount eaten. Requires a free USDA API key stored in `Settings.usdaApiKey` (entered in Goals & Settings). **Do not re-introduce an SDK** — keep it fetch-only for Expo Go safety.
+- **Data source:** USDA FoodData Central (`src/api/usda.ts`, fetch-based — same no-SDK pattern as Anthropic/intervals.icu). `searchFoods(query, apiKey)` returns simplified results with macros normalized **per 100 g**; `scaleMacros(per100, grams)` scales to the amount eaten. Requires a free USDA API key stored in `Settings.usdaApiKey` (entered in Goals & Settings). **Do not re-introduce an SDK** — keep it fetch-only for Expo Go safety.
 - **Types** (`types.ts`): `FoodMacros` (calories + optional protein/carbs/fat), `FoodEntry` (a logged food on a date), `RecipeIngredient`, `Recipe` (named ingredient list with summed totals).
 - **Storage** (`storage.ts`): `getFoodEntriesForDate` / `addFoodEntry` / `deleteFoodEntry` / `getCaloriesForDate`; `getRecipes` / `addRecipe` / `deleteRecipe`. Food entries + recipes are included in `exportAllAsJson` (USDA key stripped).
 - **Screens:** `NutritionScreen` (modal, reached via the **Food** button in the Today hero row) — daily total vs `Settings.dailyCalorieGoal`, calories burned (sum of that day's session `activeCalories`), protein/carb/fat totals, today's entries (delete), and saved-recipe quick-add. `RecipeBuilderScreen` (modal) builds a recipe from searched ingredients with live summed totals. Both use the shared `FoodSearchModal` component (search → pick → set grams → confirm).
@@ -389,7 +374,8 @@ See **DESIGN.md** for the full philosophy. Quick reference:
 ## Things I should NOT do without asking
 
 - Change load zone thresholds or the per-activity calorie/MET multipliers without asking. They're enumerated in the "Load math" section above and implemented in `src/load.ts` — treat them as spec.
-- Add a native module that requires a custom dev build. Expo Go compatibility is a hard requirement.
+- Add another native module without asking. (Health Connect — the app's one native dependency — has been removed; plain Expo Go may work again but this is unverified this pass, see "Building & running". Every new native module forces an EAS rebuild + reinstall, so adding one is still an ask-first change.)
+- Add a server/backend beyond the approved sync worker (`worker/`). The sync-mailbox departure is approved; anything stateful beyond it (accounts, server-side computation, third-party data processors) is not.
 - Add notifications without asking. The user hasn't requested them.
 
 ## Common commands

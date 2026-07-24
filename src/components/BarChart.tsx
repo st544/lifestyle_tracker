@@ -85,7 +85,7 @@ export function BarChart({
   })();
 
   return (
-    <View style={styles.card} onLayout={onLayout}>
+    <View style={styles.card}>
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>{title}</Text>
@@ -98,6 +98,10 @@ export function BarChart({
         </View>
       </View>
 
+      {/* Measure the INNER content width here — measuring the padded card
+          (styles.card) returns the border-box width, which is padding-wider
+          than the content and made the SVG overflow off the right edge. */}
+      <View onLayout={onLayout}>
       {w > 0 && (
         <Pressable onPress={handlePress}>
           <Svg width={w} height={height}>
@@ -190,6 +194,7 @@ export function BarChart({
           </Svg>
         </Pressable>
       )}
+      </View>
 
       {allZero && emptyMessage && (
         <Text style={styles.empty}>{emptyMessage}</Text>

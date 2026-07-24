@@ -162,9 +162,6 @@ export function TrainingReadinessCard({
           This week’s projected training load vs your target. 60–90% is the sweet spot
           (100); overreaching above ~110% is penalized, and very light weeks dip slightly.
         </InfoSection>
-        <InfoSection heading="Note">
-          Strain is tracked as a separate, independent metric and does NOT affect this score.
-        </InfoSection>
       </InfoModal>
     </Wrapper>
   );

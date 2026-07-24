@@ -22,13 +22,10 @@ export type RootStackParamList = {
   Goals: undefined;
   Settings: undefined;
   DailyLog: { date?: string } | undefined;
-  StravaSetup: undefined;
-  HealthConnect: undefined;
   CsvImport: undefined;
   JsonImport: undefined;
   Wellness: undefined;
   Readiness: undefined;
-  Strain: undefined;
   Nutrition: { date?: string } | undefined;
   RecipeBuilder: undefined;
 };

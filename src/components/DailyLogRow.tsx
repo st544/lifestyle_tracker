@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSize, radius, spacing } from '../theme';
-import { DailyLog, SupplementKey } from '../types';
-import { SupplementsRow } from './SupplementsRow';
+import { DailyLog } from '../types';
 import { WellnessRing } from './WellnessRing';
 import { DurationInput } from './DurationInput';
 import * as haptics from '../haptics';
@@ -18,17 +17,27 @@ interface Props {
 
 /**
  * Compact daily-log row for the Today screen. Inline editing for HRV /
- * sleep hours+minutes / sleep quality (0-100) + supplement toggles +
- * wellness ring.
+ * sleep hours+minutes / sleep quality (0-100) + wellness ring.
  */
 export function DailyLogRow({ log, wellness, onChange, onOpenFull, onOpenWellness }: Props) {
   const [hrv, setHrv] = useState<string>(log?.hrv != null ? String(log.hrv) : '');
   const [quality, setQuality] = useState<string>(log?.sleepQuality != null ? String(log.sleepQuality) : '');
+  const [hrvFocused, setHrvFocused] = useState(false);
+  const [qualityFocused, setQualityFocused] = useState(false);
 
+  // Re-seed from the log whenever the DATE changes (new day) OR the
+  // underlying value itself changes (e.g. an intervals.icu sync writes HRV
+  // into today's already-rendered log) — the old `[log?.date]`-only
+  // dependency meant a sync landing mid-session never appeared here even
+  // though it was correctly saved (visible immediately on Calendar → day
+  // view, which remounts fresh). Skip re-seeding a field the user is
+  // actively editing so we don't clobber an in-progress keystroke.
   React.useEffect(() => {
-    setHrv(log?.hrv != null ? String(log.hrv) : '');
-    setQuality(log?.sleepQuality != null ? String(log.sleepQuality) : '');
-  }, [log?.date]);
+    if (!hrvFocused) setHrv(log?.hrv != null ? String(log.hrv) : '');
+  }, [log?.date, log?.hrv, hrvFocused]);
+  React.useEffect(() => {
+    if (!qualityFocused) setQuality(log?.sleepQuality != null ? String(log.sleepQuality) : '');
+  }, [log?.date, log?.sleepQuality, qualityFocused]);
 
   const commitHrv = () => {
     const n = parseFloat(hrv);
@@ -39,16 +48,12 @@ export function DailyLogRow({ log, wellness, onChange, onOpenFull, onOpenWellnes
     onChange({ sleepQuality: isNaN(n) ? undefined : Math.max(1, Math.min(100, n)) });
   };
 
-  const onSupp = (k: SupplementKey, next: boolean) => {
-    onChange({ supplements: { ...(log?.supplements ?? {}), [k]: next } });
-  };
-
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
         <View>
           <Text style={styles.title}>Today's log</Text>
-          <Text style={styles.subtitle}>HRV · sleep · supplements</Text>
+          <Text style={styles.subtitle}>HRV · sleep</Text>
         </View>
         <View style={styles.headerActions}>
           {onOpenWellness && (
@@ -78,7 +83,8 @@ export function DailyLogRow({ log, wellness, onChange, onOpenFull, onOpenWellnes
               style={styles.input}
               value={hrv}
               onChangeText={setHrv}
-              onBlur={commitHrv}
+              onFocus={() => setHrvFocused(true)}
+              onBlur={() => { setHrvFocused(false); commitHrv(); }}
               keyboardType="number-pad"
               placeholder="ms"
               placeholderTextColor={colors.textFaint}
@@ -98,7 +104,8 @@ export function DailyLogRow({ log, wellness, onChange, onOpenFull, onOpenWellnes
               style={styles.input}
               value={quality}
               onChangeText={setQuality}
-              onBlur={commitQuality}
+              onFocus={() => setQualityFocused(true)}
+              onBlur={() => { setQualityFocused(false); commitQuality(); }}
               keyboardType="number-pad"
               placeholder="1-100"
               placeholderTextColor={colors.textFaint}
@@ -107,9 +114,6 @@ export function DailyLogRow({ log, wellness, onChange, onOpenFull, onOpenWellnes
           </View>
         </View>
       </View>
-
-      <View style={{ height: spacing.sm }} />
-      <SupplementsRow values={log?.supplements ?? {}} onToggle={onSupp} />
     </View>
   );
 }

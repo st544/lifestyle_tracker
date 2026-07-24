@@ -2,8 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Session, SessionInput, Template, Settings, DEFAULT_SETTINGS,
   DailyLog, WeeklyChecklist, DailyInsight,
-  StravaTokens, StravaSyncState, HealthConnectSyncState,
-  FoodEntry, Recipe, StrainDay, IgnoredActivity,
+  FoodEntry, Recipe, IgnoredActivity,
 } from './types';
 import { calculateLoadScore, calculateWeeklyLoad, WeeklyLoad } from './load';
 import { weekRange, isInRange, toDateString } from './dates';
@@ -15,10 +14,7 @@ const KEYS = {
   dailyLogs: 'training_daily_logs',
   weeklyChecklists: 'training_weekly_checklists',
   dailyInsights: 'training_daily_insights',
-  stravaTokens: 'training_strava_tokens',
-  stravaSyncState: 'training_strava_sync_state',
-  healthConnectSyncState: 'training_health_connect_sync_state',
-  strain: 'training_strain',
+  intervalsIcuSyncState: 'training_intervals_icu_sync_state',
   // last-seen snapshots used to detect when we've crossed a milestone
   // since the user last opened a particular screen
   lastSeenStreaks: 'training_last_seen_streaks',
@@ -26,7 +22,7 @@ const KEYS = {
   // Nutrition
   foodEntries: 'training_food_entries',
   recipes: 'training_recipes',
-  // Fingerprints of permanently-deleted activities (Strava won't re-import them)
+  // Fingerprints of permanently-deleted activities (intervals.icu won't re-import them)
   ignoredActivities: 'training_ignored_activities',
 };
 
@@ -114,10 +110,33 @@ export async function deleteSession(id: string): Promise<void> {
 }
 
 /**
- * Content fingerprint for an activity — the "exact copy" identity used by Strava
- * sync dedup AND the permanent-delete ignore list. Summary-derivable fields only
- * (`startTime` disambiguates two same-day, same-duration activities). MUST stay
- * in sync with how Strava-imported sessions are built, or dedup/ignore breaks.
+ * Fully overwrite a session's content in place, preserving its `id` and
+ * `createdAt` (so cloud-sync identity is stable) while dropping any stale
+ * fields the replacement doesn't carry. Used by the intervals.icu sync to
+ * REPLACE a manual/planned/legacy session with the authoritative import.
+ * Returns the replaced session, or null if the id no longer exists.
+ */
+export async function replaceSession(
+  id: string,
+  fields: Omit<Session, 'id' | 'createdAt' | 'updatedAt'>,
+): Promise<Session | null> {
+  const existing = await getSessions();
+  let updated: Session | null = null;
+  const next = existing.map((s) => {
+    if (s.id !== id) return s;
+    updated = { ...fields, id: s.id, createdAt: s.createdAt, updatedAt: new Date().toISOString() };
+    return updated;
+  });
+  if (updated) await saveSessions(next);
+  return updated;
+}
+
+/**
+ * Content fingerprint for an activity — the "exact copy" identity used by
+ * intervals.icu sync dedup AND the permanent-delete ignore list. Summary-
+ * derivable fields only (`startTime` disambiguates two same-day, same-
+ * duration activities). MUST stay in sync with how imported sessions are
+ * built, or dedup/ignore breaks.
  */
 export function sessionFingerprint(
   s: Pick<Session, 'date' | 'startTime' | 'type' | 'durationMinutes' | 'miles' | 'elevationGainFeet'>,
@@ -140,15 +159,15 @@ export async function saveIgnoredActivities(list: IgnoredActivity[]): Promise<vo
   await AsyncStorage.setItem(KEYS.ignoredActivities, JSON.stringify(list));
 }
 
-/** Fingerprint set for fast lookup during Strava sync. */
+/** Fingerprint set for fast lookup during intervals.icu sync. */
 export async function getIgnoredFingerprints(): Promise<Set<string>> {
   const list = await getIgnoredActivities();
   return new Set(list.map((i) => i.fingerprint));
 }
 
 /**
- * Delete a session AND remember its fingerprint so Strava sync will never
- * re-import a matching activity (same date/time/type/duration/distance/elevation).
+ * Delete a session AND remember its fingerprint so intervals.icu sync will
+ * never re-import a matching activity (same date/time/type/duration/distance/elevation).
  */
 export async function deleteSessionPermanently(id: string): Promise<void> {
   const sessions = await getSessions();
@@ -261,7 +280,7 @@ export async function saveLastSeenWeeklyPercent(pct: number): Promise<void> {
   await AsyncStorage.setItem(KEYS.lastSeenWeeklyPercent, String(pct));
 }
 
-// --- Daily logs (HRV / sleep / supplements) ---
+// --- Daily logs (HRV / sleep) ---
 
 export async function getDailyLogs(): Promise<DailyLog[]> {
   const raw = await AsyncStorage.getItem(KEYS.dailyLogs);
@@ -291,13 +310,11 @@ export async function upsertDailyLog(patch: Partial<DailyLog> & { date: string }
     updated = {
       ...all[idx],
       ...patch,
-      supplements: { ...(all[idx].supplements ?? {}), ...(patch.supplements ?? {}) },
       updatedAt: now,
     };
     all[idx] = updated;
   } else {
     updated = {
-      supplements: {},
       ...patch,
       createdAt: now,
       updatedAt: now,
@@ -376,107 +393,33 @@ export async function upsertDailyInsight(insight: DailyInsight): Promise<DailyIn
   return insight;
 }
 
-// --- Strava tokens + sync state ---
+// --- intervals.icu sync state --------------------------------------------
 
-export async function getStravaTokens(): Promise<StravaTokens | undefined> {
-  const raw = await AsyncStorage.getItem(KEYS.stravaTokens);
-  if (!raw) return undefined;
-  try { return JSON.parse(raw) as StravaTokens; } catch { return undefined; }
+export interface IntervalsIcuSyncState {
+  /** Unix epoch SECONDS of the most recently synced activity's local start time. */
+  lastSyncedAt: number;
+  /**
+   * Unix epoch MS of the last AUTOMATIC (focus-triggered) sync run. Throttles
+   * how often we hit the API on app open; a manual "Sync now" (force) ignores
+   * it. Persisted so an app restart doesn't immediately re-sync.
+   */
+  lastAutoSyncAt?: number;
 }
 
-export async function saveStravaTokens(t: StravaTokens): Promise<void> {
-  await AsyncStorage.setItem(KEYS.stravaTokens, JSON.stringify(t));
-}
-
-export async function clearStravaTokens(): Promise<void> {
-  await AsyncStorage.removeItem(KEYS.stravaTokens);
-  await AsyncStorage.removeItem(KEYS.stravaSyncState);
-}
-
-export async function getStravaSyncState(): Promise<StravaSyncState> {
-  const raw = await AsyncStorage.getItem(KEYS.stravaSyncState);
-  if (!raw) return { syncedIds: [], lastSyncedAt: 0 };
+export async function getIntervalsIcuSyncState(): Promise<IntervalsIcuSyncState> {
+  const raw = await AsyncStorage.getItem(KEYS.intervalsIcuSyncState);
+  if (!raw) return { lastSyncedAt: 0, lastAutoSyncAt: 0 };
   try {
-    const parsed = JSON.parse(raw) as StravaSyncState;
+    const parsed = JSON.parse(raw) as IntervalsIcuSyncState;
     return {
-      syncedIds: Array.isArray(parsed.syncedIds) ? parsed.syncedIds : [],
       lastSyncedAt: typeof parsed.lastSyncedAt === 'number' ? parsed.lastSyncedAt : 0,
+      lastAutoSyncAt: typeof parsed.lastAutoSyncAt === 'number' ? parsed.lastAutoSyncAt : 0,
     };
-  } catch { return { syncedIds: [], lastSyncedAt: 0 }; }
+  } catch { return { lastSyncedAt: 0, lastAutoSyncAt: 0 }; }
 }
 
-export async function saveStravaSyncState(s: StravaSyncState): Promise<void> {
-  // Cap synced IDs at 5000 to bound storage growth (~50KB)
-  const trimmed: StravaSyncState = {
-    syncedIds: s.syncedIds.slice(-5000),
-    lastSyncedAt: s.lastSyncedAt,
-  };
-  await AsyncStorage.setItem(KEYS.stravaSyncState, JSON.stringify(trimmed));
-}
-
-// --- Health Connect sync state (mirror the Strava helpers) -------------
-
-export async function getHealthConnectSyncState(): Promise<HealthConnectSyncState> {
-  const raw = await AsyncStorage.getItem(KEYS.healthConnectSyncState);
-  if (!raw) return { syncedRecordIds: [], lastSyncedAt: 0 };
-  try {
-    const parsed = JSON.parse(raw) as HealthConnectSyncState;
-    return {
-      syncedRecordIds: Array.isArray(parsed.syncedRecordIds) ? parsed.syncedRecordIds : [],
-      lastSyncedAt: typeof parsed.lastSyncedAt === 'number' ? parsed.lastSyncedAt : 0,
-    };
-  } catch { return { syncedRecordIds: [], lastSyncedAt: 0 }; }
-}
-
-export async function saveHealthConnectSyncState(s: HealthConnectSyncState): Promise<void> {
-  // Cap synced record IDs at 5000 to bound storage growth, like Strava.
-  const trimmed: HealthConnectSyncState = {
-    syncedRecordIds: s.syncedRecordIds.slice(-5000),
-    lastSyncedAt: s.lastSyncedAt,
-  };
-  await AsyncStorage.setItem(KEYS.healthConnectSyncState, JSON.stringify(trimmed));
-}
-
-// --- Daily strain (independent metric; one record per date) -------------
-
-export async function getStrainDays(): Promise<StrainDay[]> {
-  const raw = await AsyncStorage.getItem(KEYS.strain);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as StrainDay[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch { return []; }
-}
-
-export async function saveStrainDays(days: StrainDay[]): Promise<void> {
-  await AsyncStorage.setItem(KEYS.strain, JSON.stringify(days));
-}
-
-export async function getStrainForDate(date: string): Promise<number | undefined> {
-  const all = await getStrainDays();
-  return all.find((d) => d.date === date)?.strain;
-}
-
-/** Optional daily HR summary stored alongside strain. */
-export interface StrainHrSummary {
-  avgHr: number;
-  maxHr: number;
-  minHr: number;
-  hrSampleCount: number;
-}
-
-/** Upsert a day's strain (+ optional HR summary). Date-keyed + idempotent. */
-export async function upsertStrainDay(
-  date: string,
-  strain: number,
-  hr?: StrainHrSummary,
-): Promise<void> {
-  const all = await getStrainDays();
-  const idx = all.findIndex((d) => d.date === date);
-  const now = new Date().toISOString();
-  if (idx >= 0) all[idx] = { ...all[idx], strain, ...(hr ?? {}), updatedAt: now };
-  else all.push({ date, strain, ...(hr ?? {}), createdAt: now, updatedAt: now });
-  await saveStrainDays(all);
+export async function saveIntervalsIcuSyncState(s: IntervalsIcuSyncState): Promise<void> {
+  await AsyncStorage.setItem(KEYS.intervalsIcuSyncState, JSON.stringify(s));
 }
 
 // --- Nutrition: food entries + recipes ---------------------------------
@@ -550,13 +493,16 @@ export async function deleteRecipe(id: string): Promise<void> {
 
 /**
  * Build a single JSON payload representing the user's entire training data.
- * Strips Strava tokens, Strava client secret, and the Anthropic API key — the
- * export is for backup / portability, not credential leakage.
+ * Strips the Anthropic API key, the USDA key, the intervals.icu API key, and
+ * the cloud-sync URL/token — the export is for backup / portability (and,
+ * since Phase 2, IS the cloud sync payload itself), not credential leakage.
+ * The cloud blob must never contain its own sync credentials nor any other
+ * API key.
  */
 export async function exportAllAsJson(): Promise<string> {
   const [
-    sessions, templates, dailyLogs, weeklyChecklists, dailyInsights, settings, syncState,
-    foodEntries, recipes, strainDays, ignoredActivities,
+    sessions, templates, dailyLogs, weeklyChecklists, dailyInsights, settings,
+    foodEntries, recipes, ignoredActivities,
   ] = await Promise.all([
     getSessions(),
     getTemplates(),
@@ -564,15 +510,14 @@ export async function exportAllAsJson(): Promise<string> {
     getWeeklyChecklists(),
     getDailyInsights(),
     getSettings(),
-    getStravaSyncState(),
     getFoodEntries(),
     getRecipes(),
-    getStrainDays(),
     getIgnoredActivities(),
   ]);
   // Strip sensitive fields
   const {
-    anthropicApiKey: _a, stravaClientSecret: _b, stravaClientId: _c, usdaApiKey: _d,
+    anthropicApiKey: _a, usdaApiKey: _d,
+    cloudSyncToken: _e, cloudSyncUrl: _f, intervalsIcuApiKey: _g,
     ...safeSettings
   } = settings;
   const payload = {
@@ -585,13 +530,8 @@ export async function exportAllAsJson(): Promise<string> {
     dailyInsights,
     foodEntries,
     recipes,
-    strainDays,
     ignoredActivities,
     settings: safeSettings,
-    stravaSyncStateMeta: {
-      syncedCount: syncState.syncedIds.length,
-      lastSyncedAt: syncState.lastSyncedAt,
-    },
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -607,11 +547,13 @@ export interface ImportResult {
 }
 
 /**
- * Restore a JSON dump produced by `exportAllAsJson` (e.g. from the old Expo Go
- * install) into this install. Non-destructive union: imported records win on
+ * Restore a JSON dump produced by `exportAllAsJson` — either the old Expo Go
+ * install's manual export, or (since Phase 2) the payload pulled from the
+ * cloud-sync worker. Non-destructive union: imported records win on
  * id/date collisions, existing records are kept otherwise. Settings merge with
- * the imported values overlaid on existing — locally-entered API keys survive
- * because the export strips them (they're simply absent from the payload).
+ * the imported values overlaid on existing — locally-entered API keys AND the
+ * cloud-sync URL/token survive because the export strips them (they're simply
+ * absent from the payload, so this device's own values are never overwritten).
  */
 export async function importAllFromJson(json: string): Promise<ImportResult> {
   let data: any;
@@ -639,10 +581,10 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
 
   const [
     curSessions, curTemplates, curLogs, curChecklists, curInsights, curSettings,
-    curFood, curRecipes, curStrain, curIgnored,
+    curFood, curRecipes, curIgnored,
   ] = await Promise.all([
     getSessions(), getTemplates(), getDailyLogs(), getWeeklyChecklists(),
-    getDailyInsights(), getSettings(), getFoodEntries(), getRecipes(), getStrainDays(),
+    getDailyInsights(), getSettings(), getFoodEntries(), getRecipes(),
     getIgnoredActivities(),
   ]);
 
@@ -653,7 +595,6 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
   const nextLogs = mergeByKey<DailyLog>(curLogs, data.dailyLogs, (l) => l.date);
   const nextChecklists = mergeByKey<WeeklyChecklist>(curChecklists, data.weeklyChecklists, (c) => c.weekStart);
   const nextInsights = mergeByKey<DailyInsight>(curInsights, data.dailyInsights, (i) => i.date);
-  const nextStrain = mergeByKey<StrainDay>(curStrain, data.strainDays, (s) => s.date);
   const nextIgnored = mergeByKey<IgnoredActivity>(curIgnored, data.ignoredActivities, (i) => i.fingerprint);
 
   await Promise.all([
@@ -664,7 +605,6 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
     saveDailyInsights(nextInsights),
     saveFoodEntries(nextFood),
     saveRecipes(nextRecipes),
-    saveStrainDays(nextStrain),
     saveIgnoredActivities(nextIgnored),
   ]);
 
@@ -711,9 +651,14 @@ export async function migrateSleepQualityIfNeeded(): Promise<void> {
  * in `load.ts` change so historical `loadScore`s get recomputed onto the new
  * scale. v1 = initial calorie/MET model; v2 = hiking additive-bonus model,
  * expanded run types, lifting RPE adjustment; v3 = hiking energy × progressive
- * structural-premium model (multiplicative), distance+elevation driven.
+ * structural-premium model (multiplicative), distance+elevation driven;
+ * v4 = Rock Climb RPE adjustment (bug fix — RPE previously had no
+ * effect on climbing load, unlike every other RPE-aware activity);
+ * v5 = Run and BJJ now fold HR-derived RPE/intensity into their multiplier
+ * (previously effort was invisible whenever calories were present, so a
+ * zone-5 interval run scored like an easy jog).
  */
-export const CURRENT_LOAD_MODEL_VERSION = 3;
+export const CURRENT_LOAD_MODEL_VERSION = 5;
 
 /**
  * Recompute every session's `loadScore` under the current load model whenever

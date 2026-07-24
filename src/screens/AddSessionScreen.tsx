@@ -261,7 +261,7 @@ export default function AddSessionScreen() {
     if (!editingId) return;
     Alert.alert(
       'Delete permanently?',
-      'This deletes the session and stops Strava from ever re-importing this exact activity ' +
+      'This deletes the session and stops intervals.icu from ever re-importing this exact activity ' +
       '(same date, start time, type, duration, distance, and elevation). Use this for activities ' +
       'you never want back.',
       [
@@ -270,7 +270,7 @@ export default function AddSessionScreen() {
           text: 'Delete permanently', style: 'destructive',
           onPress: async () => {
             await deleteSessionPermanently(editingId);
-            toast.info('Deleted — Strava won’t re-import this activity');
+            toast.info('Deleted — intervals.icu won’t re-import this activity');
             nav.goBack();
           },
         },
@@ -793,7 +793,7 @@ function buildLoadInfoContent(type: SessionType, p: LoadInfoParams): React.React
     'Run': 'Calories (or MET × weight × hours) × subtype multiplier (0.90–1.30, capped 1.40).',
     'BJJ': 'Calories (or duration × RPE × 0.85) × subtype multiplier (1.00–1.30).',
     'Lift': 'MET × body weight × hours × (subtype base + RPE adjustment), capped 1.45.',
-    'Rock Climb': 'Calories (or MET × weight × hours) × subtype multiplier (1.00–1.35).',
+    'Rock Climb': 'Calories (or MET × weight × hours) × (subtype base 1.00–1.35 + RPE adjustment), clamped 0.85–1.45.',
     'Sauna': 'Low MET × body weight × hours × 0.50.',
     'Cold Plunge': 'Low MET × body weight × hours × 0.30.',
     'Sauna + Cold Plunge': 'Low MET × body weight × hours × 0.50.',

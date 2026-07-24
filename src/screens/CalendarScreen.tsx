@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, StyleSheet, ScrollView, Text, Pressable } from 'react-native';
+import { View, StyleSheet, ScrollView, Text, Pressable, Dimensions } from 'react-native';
 import Animated, {
   useSharedValue, useAnimatedStyle, withRepeat, withTiming, Easing,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Calendar } from 'react-native-calendars';
+import { CalendarList } from 'react-native-calendars';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -33,6 +33,15 @@ interface StreakRow {
 }
 
 const MILESTONES = [4, 12, 26, 52];
+
+// One paged month fills the ScrollView's content width (container padding is
+// spacing.md each side). Fixed height so the horizontal CalendarList lays out
+// cleanly inside the vertical ScrollView. Must clear the TALLEST month: 6
+// week-rows of the custom ~56px day cell (≈336) + the library's month title
+// and weekday-name header (≈90) ≈ 426. 360 clipped the last week; 440 leaves
+// a little headroom for font scaling. 5-row months just show a small gap.
+const CAL_WIDTH = Dimensions.get('window').width - spacing.md * 2;
+const CAL_HEIGHT = 440;
 
 export default function CalendarScreen() {
   const nav = useNavigation<Nav>();
@@ -73,8 +82,7 @@ export default function CalendarScreen() {
       const hasAny =
         log.hrv != null ||
         log.sleepHours != null ||
-        log.sleepQuality != null ||
-        Object.values(log.supplements ?? {}).some(Boolean);
+        log.sleepQuality != null;
       if (!hasAny) continue;
       const w = calculateWellness(
         log.date, log, dailyLogs, sessions,
@@ -172,25 +180,34 @@ export default function CalendarScreen() {
         </Section>
       )}
 
-      <Calendar
-        key={firstDay}
-        dayComponent={renderDay}
-        firstDay={firstDay}
-        enableSwipeMonths
-        theme={{
-          calendarBackground: colors.bg,
-          backgroundColor: colors.bg,
-          dayTextColor: colors.text,
-          monthTextColor: colors.text,
-          textDisabledColor: colors.textFaint,
-          arrowColor: colors.primary,
-          todayTextColor: colors.primary,
-          textMonthFontWeight: '700',
-          textDayFontWeight: '500',
-          textDayHeaderFontWeight: '700',
-          textSectionTitleColor: colors.textDim,
-        }}
-      />
+      {/* Horizontal, paged CalendarList → the month change is a smooth native
+          slide instead of the instant jump `enableSwipeMonths` gives. */}
+      <View style={{ height: CAL_HEIGHT }}>
+        <CalendarList
+          key={firstDay}
+          horizontal
+          pagingEnabled
+          calendarWidth={CAL_WIDTH}
+          calendarHeight={CAL_HEIGHT}
+          pastScrollRange={24}
+          futureScrollRange={12}
+          dayComponent={renderDay}
+          firstDay={firstDay}
+          theme={{
+            calendarBackground: colors.bg,
+            backgroundColor: colors.bg,
+            dayTextColor: colors.text,
+            monthTextColor: colors.text,
+            textDisabledColor: colors.textFaint,
+            arrowColor: colors.primary,
+            todayTextColor: colors.primary,
+            textMonthFontWeight: '700',
+            textDayFontWeight: '500',
+            textDayHeaderFontWeight: '700',
+            textSectionTitleColor: colors.textDim,
+          }}
+        />
+      </View>
 
       <Section title="Legend" style={{ marginTop: spacing.lg }}>
         <View style={styles.legend}>

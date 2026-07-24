@@ -1,6 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, RefreshControl, Pressable, LayoutChangeEvent, Platform,
+  View, Text, StyleSheet, RefreshControl, Pressable, LayoutChangeEvent, Alert,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -17,25 +17,25 @@ import { ALL_TYPES } from '../defaults';
 import { calculateStreak } from '../streaks';
 import { WeekDaysRing } from '../components/WeekDaysRing';
 import { HolyMoonlightSword } from '../components/HolyMoonlightSword';
-import { StrainCard } from '../components/StrainCard';
-import { StrainDay } from '../types';
-import { subDays } from 'date-fns';
+import { AcwrCard } from '../components/AcwrCard';
+import { PlannedSessionModal } from '../components/PlannedSessionModal';
 import {
-  getSessions, getSettings, seedDefaultsIfEmpty, updateSession,
+  getSessions, getSettings, seedDefaultsIfEmpty, updateSession, deleteSession,
   getLastSeenWeeklyPercent, saveLastSeenWeeklyPercent,
   getDailyLogs, upsertDailyLog, getDailyInsight,
   migrateSleepQualityIfNeeded, migrateLoadScoresIfNeeded,
-  getFoodEntriesForDate, getStrainDays,
+  getFoodEntriesForDate,
 } from '../storage';
 import { calculateWeeklyLoad } from '../load';
+import { calculateLoadForm } from '../load-form';
 import { readinessBand } from '../readiness';
 import { weekRange, isInRange, todayString, parseDateString } from '../dates';
 import { generateSmartMessage } from '../messages';
 import { calculateWellness } from '../wellness';
 import { calculateReadiness } from '../readiness';
 import { generateDailyInsight } from '../api/insights';
-import { syncStravaActivities } from '../api/strava-sync';
-import { syncHealthConnect } from '../api/health-connect-sync';
+import { syncIntervalsIcu } from '../api/intervals-icu-sync';
+import { pullCloudSync, pushCloudSync } from '../api/cloud-sync';
 import { addDays } from 'date-fns';
 import { toDateString } from '../dates';
 import { QuickAddBar } from '../components/QuickAddBar';
@@ -62,7 +62,7 @@ export default function TodayScreen() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [foodEntries, setFoodEntries] = useState<FoodEntry[]>([]);
-  const [strainDays, setStrainDays] = useState<StrainDay[]>([]);
+  const [actionSession, setActionSession] = useState<Session | null>(null);
   const [insight, setInsight] = useState<DailyInsight | null>(null);
   const [insightLoading, setInsightLoading] = useState(false);
   const [insightError, setInsightError] = useState<string | null>(null);
@@ -95,41 +95,45 @@ export default function TodayScreen() {
     await migrateSleepQualityIfNeeded();
     await migrateLoadScoresIfNeeded();
 
-    // Best-effort Strava sync. Silently no-ops if not configured; logs but
-    // doesn't throw on transient API errors so the screen always renders.
+    // Best-effort intervals.icu sync — the app's ONLY automatic data source
+    // (activities + HRV/resting-HR/sleep/sleep-quality wellness). No-ops
+    // when unconfigured/disabled; debounced inside. Runs BEFORE the data
+    // fetch below so imports render this pass.
     try {
-      const result = await syncStravaActivities();
-      if (result.imported > 0) {
-        toast.success(`Strava: ${result.imported} ${result.imported === 1 ? 'activity' : 'activities'} imported`);
+      const icu = await syncIntervalsIcu();
+      if (icu.importedSessions > 0 || icu.importedWellness > 0) {
+        toast.success(
+          `intervals.icu: ${icu.importedSessions} ${icu.importedSessions === 1 ? 'activity' : 'activities'}` +
+          (icu.importedWellness > 0 ? `, ${icu.importedWellness} wellness ${icu.importedWellness === 1 ? 'day' : 'days'}` : ''),
+        );
       }
     } catch (err) {
-      // Swallow — surfaced via the Strava setup screen on next visit
-      console.warn('Strava sync failed:', err);
+      console.warn('intervals.icu sync failed:', err);
     }
 
-    const [s0, st, logs0, food, strain] = await Promise.all([
-      getSessions(), getSettings(), getDailyLogs(), getFoodEntriesForDate(todayString()), getStrainDays(),
+    let [s, st, logs, food] = await Promise.all([
+      getSessions(), getSettings(), getDailyLogs(), getFoodEntriesForDate(todayString()),
     ]);
-    setStrainDays(strain);
 
-    // Best-effort Health Connect sync (Android + opted-in). No-ops otherwise.
-    // Re-fetch sessions/logs afterward so freshly-imported records render now.
-    let s = s0;
-    let logs = logs0;
-    if (Platform.OS === 'android' && st.healthConnectEnabled) {
-      try {
-        const hc = await syncHealthConnect();
-        if (hc.importedDailyLogs > 0 || hc.strainDays > 0) {
-          toast.success(
-            `Health Connect: ${hc.importedDailyLogs} log${hc.importedDailyLogs === 1 ? '' : 's'}` +
-            (hc.strainDays > 0 ? `, ${hc.strainDays} strain day${hc.strainDays === 1 ? '' : 's'}` : ''),
-          );
-          [s, logs] = await Promise.all([getSessions(), getDailyLogs()]);
-        }
-      } catch (err) {
-        console.warn('Health Connect sync failed:', err);
+    // Best-effort cloud pull-merge (Phase 3) — BEFORE the push, so any
+    // web-created/edited sessions or logs are folded in and pushed back out
+    // as part of the same round-trip. Re-fetch afterward so freshly-merged
+    // records render now.
+    try {
+      const pull = await pullCloudSync();
+      if (pull.pulled) {
+        [s, logs] = await Promise.all([getSessions(), getDailyLogs()]);
       }
+    } catch (err) {
+      console.warn('Cloud sync pull failed:', err);
     }
+
+    // Best-effort cloud sync push (any platform — not Android-gated). No-ops
+    // silently when unconfigured/disabled; debounced inside. Deliberately NOT
+    // awaited — it snapshots storage itself, nothing below depends on it, and
+    // RN fetch has no timeout, so awaiting would let a stalled network hold up
+    // the whole screen render.
+    pushCloudSync().catch((err) => console.warn('Cloud sync push failed:', err));
 
     setSessions(s);
     setSettings(st);
@@ -181,13 +185,8 @@ export default function TodayScreen() {
   const calGoal = settings.dailyCalorieGoal;
   const calPct = calGoal && calGoal > 0 ? Math.min(100, (calConsumed / calGoal) * 100) : 0;
 
-  // Strain (today + 7-day average)
-  const todayStrain = strainDays.find((d) => d.date === today)?.strain;
-  const last7Strain = (() => {
-    const cutoff = toDateString(subDays(new Date(), 7));
-    const vals = strainDays.filter((d) => d.date >= cutoff && d.strain > 0).map((d) => d.strain);
-    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : undefined;
-  })();
+  // Today's rolling ACWR (last 7 days through today) — replaces the removed Strain card.
+  const loadFormToday = calculateLoadForm(sessions, dailyLogs, new Date());
 
   const { startStr, endStr } = weekRange(new Date(), settings.weekStartsOn);
   const weekSessions = sessions.filter((s) => isInRange(s.date, startStr, endStr));
@@ -220,12 +219,14 @@ export default function TodayScreen() {
     nav.navigate('AddSession', { type, date: today, startStatus: 'Completed' });
   };
 
-  const onMarkComplete = async (id: string) => {
-    haptics.success();
-    setBurstKey((k) => k + 1);
-    await updateSession(id, { status: 'Completed' });
-    toast.success('Marked completed');
-    load(false);
+  const onDeletePlanned = (id: string) => {
+    Alert.alert('Delete session?', 'This cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => { await deleteSession(id); toast.info('Session deleted'); load(false); },
+      },
+    ]);
   };
 
   const updateLog = async (patch: Partial<DailyLog>) => {
@@ -345,11 +346,7 @@ export default function TodayScreen() {
         </FadeInView>
 
         <FadeInView delay={170}>
-          <StrainCard
-            strain={todayStrain}
-            avg7={last7Strain}
-            onPress={() => { haptics.tap(); nav.navigate('Strain'); }}
-          />
+          <AcwrCard loadForm={loadFormToday} title="Load form (ACWR) — last 7 days" />
         </FadeInView>
 
         <FadeInView delay={200}>
@@ -373,28 +370,10 @@ export default function TodayScreen() {
             <Section title="Planned today">
               {planned.map((s, i) => (
                 <FadeInView key={s.id} delay={360 + i * 60}>
-                  <View style={styles.plannedWrap}>
-                    <SessionCard
-                      session={s}
-                      onPress={() => nav.navigate('AddSession', { sessionId: s.id })}
-                    />
-                    <View style={styles.plannedActions}>
-                      <Pressable
-                        style={[styles.smallBtn, { backgroundColor: colors.success }]}
-                        onPress={() => onMarkComplete(s.id)}
-                      >
-                        <Ionicons name="checkmark" size={16} color="#0B0F14" />
-                        <Text style={styles.smallBtnText}>Mark completed</Text>
-                      </Pressable>
-                      <Pressable
-                        style={[styles.smallBtn, { backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border }]}
-                        onPress={() => nav.navigate('AddSession', { sessionId: s.id })}
-                      >
-                        <Ionicons name="create-outline" size={16} color={colors.text} />
-                        <Text style={[styles.smallBtnText, { color: colors.text }]}>Edit</Text>
-                      </Pressable>
-                    </View>
-                  </View>
+                  <SessionCard
+                    session={s}
+                    onPress={() => { haptics.tap(); setActionSession(s); }}
+                  />
                 </FadeInView>
               ))}
             </Section>
@@ -524,6 +503,30 @@ export default function TodayScreen() {
           <TriforceBurst trigger={burstKey} count={22} radius={140} />
         </View>
       )}
+
+      {actionSession && (
+        <PlannedSessionModal
+          session={actionSession}
+          allSessions={sessions}
+          settings={settings}
+          onClose={() => setActionSession(null)}
+          onCompleted={async () => {
+            await updateSession(actionSession.id, { status: 'Completed' });
+            toast.success('Marked completed');
+            setActionSession(null);
+            load(false);
+          }}
+          onEdit={() => { const id = actionSession.id; setActionSession(null); nav.navigate('AddSession', { sessionId: id }); }}
+          onMove={() => { const id = actionSession.id; setActionSession(null); nav.navigate('AddSession', { sessionId: id }); }}
+          onSkip={async () => {
+            await updateSession(actionSession.id, { status: 'Skipped' });
+            toast.info('Skipped');
+            setActionSession(null);
+            load(false);
+          }}
+          onDelete={() => { const id = actionSession.id; setActionSession(null); onDeletePlanned(id); }}
+        />
+      )}
     </View>
   );
 }
@@ -616,15 +619,6 @@ const styles = StyleSheet.create({
   },
   stickyScore: { fontSize: fontSize.sm, fontWeight: '900' },
   stickyBand: { fontSize: 10, fontWeight: '700', letterSpacing: 0.4 },
-
-  plannedWrap: { gap: spacing.sm },
-  plannedActions: { flexDirection: 'row', gap: spacing.sm },
-  smallBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: spacing.md, paddingVertical: 8,
-    borderRadius: radius.pill,
-  },
-  smallBtnText: { color: '#0B0F14', fontWeight: '700', fontSize: fontSize.sm },
 
   // Nutrition summary panel
   nutHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

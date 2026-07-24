@@ -8,5 +8,6 @@
       "@/*": ["src/*"]
     }
   },
-  "include": ["index.ts", "App.tsx", "src/**/*.ts", "src/**/*.tsx"]
+  "include": ["index.ts", "App.tsx", "src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["web", "worker", "node_modules"]
 }

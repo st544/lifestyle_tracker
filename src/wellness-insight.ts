@@ -83,7 +83,7 @@ export function generateWellnessInsight(input: WellnessInsightInput): WellnessIn
   if (daysLogged === 0) {
     return {
       headline: 'No data this week',
-      body: 'Log HRV, sleep, and supplements daily to start seeing trends.',
+      body: 'Log HRV and sleep daily to start seeing trends.',
       tone: 'neutral',
       stats,
     };
