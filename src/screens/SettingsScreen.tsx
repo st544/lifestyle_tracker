@@ -12,7 +12,7 @@ import { getSettings, saveSettings, exportAllAsJson } from '../storage';
 import { todayString } from '../dates';
 import * as haptics from '../haptics';
 import { toast } from '../toast';
-import { syncMorningReadinessReminder } from '../notifications';
+import { syncMorningReadinessReminder, notificationsAvailable } from '../notifications';
 import { Section, Card } from '../components/Section';
 import { RootStackParamList } from '../navigation';
 import { pushCloudSync } from '../api/cloud-sync';
@@ -184,7 +184,11 @@ export default function SettingsScreen() {
       !!next.morningReadinessReminder, next.morningReminderHour,
     );
     if (next.morningReadinessReminder && !scheduled) {
-      toast.warn('Settings saved — reminder needs notification permission and a native build');
+      toast.warn(
+        notificationsAvailable()
+          ? 'Settings saved — reminder needs notification permission'
+          : 'Settings saved — reminder starts after the next app rebuild',
+      );
     } else {
       toast.success('Settings saved');
     }
@@ -297,7 +301,11 @@ export default function SettingsScreen() {
           <Pressable style={styles.toggleRow} onPress={() => setRemindOn((v) => !v)}>
             <View style={{ flex: 1 }}>
               <Text style={styles.toggleTitle}>Morning readiness reminder</Text>
-              <Text style={styles.toggleSub}>Needs a native build — has no effect in Expo Go.</Text>
+              <Text style={styles.toggleSub}>
+                {notificationsAvailable()
+                  ? 'Fires daily at the hour below.'
+                  : 'Unavailable on this build — needs an EAS rebuild to install the notification module. The setting is saved and will start working after that.'}
+              </Text>
             </View>
             <View style={[styles.toggle, remindOn && { backgroundColor: colors.success + '33', borderColor: colors.success }]}>
               <Ionicons

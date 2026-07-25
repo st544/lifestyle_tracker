@@ -311,7 +311,9 @@ Once `Settings.competitionDate` is in the past, the Today card stops counting do
 
 ## Morning readiness reminder (`src/notifications.ts`)
 
-⚠️ **`expo-notifications` is the app's only native module again** — it needs an EAS rebuild before it works on-device, and scheduled local notifications are unsupported in Expo Go on Android entirely. Every call fails soft.
+⚠️ **`expo-notifications` is the app's only native module again** — it needs an EAS rebuild before it works on-device, and scheduled local notifications are unsupported in Expo Go on Android entirely.
+
+> 🔥 **NEVER import `expo-notifications` at module scope.** Doing so initialises native bindings (including `ExpoPushTokenManager`, which this app never uses) while the bundle is still loading. On any build without the native code the import throws and takes the **whole app** down at startup — `Cannot find native module ExpoPushTokenManager`, before a single screen renders. Wrapping the *call sites* in try/catch does nothing, because the failure is at import time. This shipped broken once; `src/notifications.ts` now `require()`s it lazily inside a try/catch and caches the result (`undefined` = untried, `null` = unavailable), so every export returns false on a build without it. `notificationsAvailable()` drives the Settings copy so the toggle says why it's inert rather than silently failing. Verified by stubbing the require to throw the real device error.
 
 It is deliberately a **prompt, not a report**. A scheduled local notification carries a fixed payload set at schedule time; readiness depends on overnight HRV that intervals.icu publishes minutes before the alarm, and nothing of ours is running then to fetch it. Putting a real score in the text would need a background-fetch task (plus a foreground service or push on Android). So it says "the overnight data has synced, go look" and opens the app, which computes live. Gated by `Settings.morningReadinessReminder` + `morningReminderHour`; rescheduled on every Settings save (cancel-then-create, so the time can change without stacking duplicates).
 
