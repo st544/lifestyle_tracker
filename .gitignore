@@ -1,17 +1,38 @@
+# Dependencies
 node_modules/
+web/node_modules/
+worker/node_modules/
+
+# Expo / React Native local state and builds
 .expo/
 dist/
 web-build/
+
+# Web dashboard build output
+web/dist/
+
+# Cloudflare Wrangler local state
 .wrangler/
+worker/.wrangler/
+
+# Logs
 npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+
+# Native signing artifacts
 *.jks
 *.p12
 *.key
 *.mobileprovision
-*.orig.*
+
+# OS / editor noise
 .DS_Store
-.env*.local
-.claude/*
-.claude_backup/*
-*PROMPT*
-CONTEXT.md
+Thumbs.db
+.vscode/
