@@ -57,6 +57,12 @@ export interface Session {
   trailName?: string;
   // Step count (hiking). Stored for display; used as distance fallback only when miles is missing.
   steps?: number;
+  // --- Heart-rate data (imported activities; intervals.icu/Garmin) ---
+  // Average / max HR (bpm) and seconds-per-zone (Z1..Zn). Drive the v6
+  // zone-continuous load intensity for Run + BJJ and the session HR card.
+  avgHr?: number;
+  maxHr?: number;
+  hrZoneTimes?: number[];
   // --- Automatic-import provenance (intervals.icu sync) ---
   // Where this session came from. Absent = created in-app (manual) or a
   // legacy import. Drives the sync's replace-vs-protect logic.
@@ -108,6 +114,18 @@ export interface Settings {
   usdaApiKey?: string;
   // Daily calorie intake goal (kcal). Optional — drives the nutrition progress bar.
   dailyCalorieGoal?: number;
+  /**
+   * Nightly sleep need in hours (default 8). Drives sleep-debt accounting.
+   * User-settable because a fixed 8 h pins the debt at its cap for anyone who
+   * habitually sleeps less, making the metric constant and therefore useless.
+   */
+  sleepNeedHours?: number;
+  /**
+   * Target competition date (local YYYY-MM-DD) and its name. Drives the
+   * training-phase readout on Today: base → build → peak → taper → race week.
+   */
+  competitionDate?: string;
+  competitionName?: string;
   // One-time migration flag: sleep quality scale changed 1-10 → 1-100.
   sleepQualityMigratedToHundred?: boolean;
   // One-time migration flag: per-session loadScore recomputed under the
@@ -177,6 +195,17 @@ export interface DailyLog {
   sleepHours?: number;     // hours slept
   sleepQuality?: number;   // 1-100 (was 1-10 in v1 — migrated automatically on first run)
   restingHr?: number;      // bpm — per-day resting heart rate
+  // intervals.icu/Garmin daily biometrics (ground truth on sync, like the
+  // four above; still manually editable). Shown on the Health Snapshot card.
+  vo2max?: number;         // ml/kg/min (Garmin estimate)
+  spo2?: number;           // % pulse ox
+  steps?: number;          // daily step count
+  /**
+   * Garmin's own morning Body Battery (0-100), when intervals.icu carries it.
+   * Preferred over `health.ts`'s model whenever present — the model exists to
+   * cover days without a measurement, not to replace one.
+   */
+  bodyBattery?: number;
   notes?: string;
   wellnessScore?: number;  // cached composite 0-100
   createdAt: string;
@@ -222,8 +251,16 @@ export interface FoodEntry extends FoodMacros {
   date: string;                 // YYYY-MM-DD
   name: string;
   fdcId?: number;               // USDA FoodData Central id, if from search
-  /** Human label for the amount eaten, e.g. "150 g" or "1 × Overnight oats". */
+  /** Human label for the amount eaten, e.g. "2 eggs (100 g)" or "150 g". */
   servingDescription?: string;
+  /** Amount eaten in grams. Kept so the entry can be re-scaled when edited. */
+  grams?: number;
+  /**
+   * Per-100g macros for the underlying food. Stored so editing the amount can
+   * recompute calories/macros without another USDA lookup. Absent on entries
+   * logged before this shipped and on recipe entries (which scale as a unit).
+   */
+  per100?: FoodMacros;
   /** Recipe this entry was added from, if any. */
   recipeId?: string;
   createdAt: string;

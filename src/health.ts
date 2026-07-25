@@ -1,0 +1,161 @@
+/**
+ * Daily health metrics for the Health Snapshot card: sleep-debt accounting
+ * and a body-battery-style intraday drain score. PURE module (RN-free —
+ * consumed by web/ too; guarded by scripts/check-pure-core.mjs).
+ *
+ * Honesty note baked into the UI copy: the battery is MODELED from sleep,
+ * recovery, and training load — this app has no continuous intraday HR
+ * stream, so it's a deterministic estimate, not a Garmin-style measurement.
+ */
+
+import { DailyLog, Session } from './types';
+import { parseDateString, toDateString } from './dates';
+import { subDays } from 'date-fns';
+import { hrvLnStats, hrvZ, rhrStats, rhrZ, zToScore } from './hrv';
+import { sleepComponentScore } from './wellness';
+import { isCompletedSession } from './load';
+import { clamp } from './num';
+
+/**
+ * Default nightly sleep need (hours). Now overridable per user via
+ * `Settings.sleepNeedHours`, because a fixed 8 h made the metric useless for
+ * anyone who doesn't sleep 8 h: against this user's real Garmin export
+ * (28 nights averaging 6.7 h) the debt sat at 9.3–10 h — pinned to its own cap
+ * — every single day, so it could never move and never told them anything.
+ * At a 7 h need the same fortnight reads ~2–3 h, which actually tracks.
+ */
+export const DEFAULT_SLEEP_NEED_H = 8;
+
+/** Back-compat alias — prefer passing the user's setting explicitly. */
+export const SLEEP_NEED_H = DEFAULT_SLEEP_NEED_H;
+
+export interface SleepDebt {
+  /** Accumulated debt over the last 7 logged nights, hours (0–10, 1 decimal). */
+  hours: number;
+  /** Nights that actually had sleep logged in the window. */
+  nightsLogged: number;
+}
+
+/**
+ * Whoop-style rolling sleep debt: each of the last 7 nights adds
+ * max(0, need − slept); a LONG night repays up to 1 h of debt. Clamped 0–10 h.
+ */
+export function sleepDebt(
+  logs: DailyLog[],
+  date: string,
+  needHours: number = DEFAULT_SLEEP_NEED_H,
+): SleepDebt {
+  const need = needHours > 0 ? needHours : DEFAULT_SLEEP_NEED_H;
+  const ref = parseDateString(date);
+  let debt = 0;
+  let nightsLogged = 0;
+  for (let i = 6; i >= 0; i--) {
+    const d = toDateString(subDays(ref, i));
+    const h = logs.find((l) => l.date === d)?.sleepHours;
+    if (typeof h !== 'number' || h <= 0) continue;
+    nightsLogged += 1;
+    if (h < need) debt += need - h;
+    else debt -= Math.min(1, h - need);   // surplus repays ≤ 1 h/night
+    debt = Math.max(0, debt);
+  }
+  // Cap scales with need (7 nights × 2 h/night short of target) rather than a
+  // flat 10, so the ceiling isn't reachable during ordinary under-sleeping.
+  const cap = Math.round(need * 1.75);
+  return { hours: Math.min(cap, Math.round(debt * 10) / 10), nightsLogged };
+}
+
+export interface BodyBattery {
+  /** Current charge 0–100. */
+  value: number;
+  /** This morning's starting charge (post-sleep recharge). */
+  morning: number;
+  /** Points drained by completed training today. */
+  trainingDrain: number;
+  /** Points drained by hours awake. */
+  awakeDrain: number;
+  /** True when the morning charge came from Garmin rather than the model. */
+  measured: boolean;
+}
+
+const BASE_DRAIN_PER_H = 2.0;   // awake baseline drain
+const LOAD_DRAIN_DIVISOR = 25;  // loadScore → battery points (700-pt run ≈ 28)
+const ASSUMED_WAKE_HOUR = 6.5;  // 06:30 — no wake-time data source
+const MAX_AWAKE_H = 18;
+
+/**
+ * Calibration offset on the morning charge, in points.
+ *
+ * Validated against 10 days of this user's real Garmin body-battery values:
+ * the model's SHAPE was already right (r = 0.955 against Garmin's own number)
+ * but it read systematically ~15 points optimistic — a typical 6.5 h fair-
+ * quality night modelled as 86 where Garmin said 70. Both inputs sit high by
+ * construction (`sleepComponentScore` only penalises below 7 h, and `zToScore`
+ * returns 88 at your own mean), so the sum needs pulling down rather than
+ * either part being wrong. Subtracting 15 cuts mean absolute error from ~15
+ * points to ~5.
+ */
+const MORNING_CHARGE_OFFSET = 15;
+
+/**
+ * Body-battery-style intraday drain. Deterministic from stored data:
+ *
+ *   morning = clamp(0.60 × sleepComponent + 0.40 × recoveryComponent − 15, 5, 100)
+ *   value   = clamp(morning − 2.0/h awake − Σ(todayLoad / 25), 0, 100)
+ *
+ * When the daily log carries Garmin's OWN body-battery reading
+ * (`log.bodyBattery`, synced from intervals.icu) that measured value is used as
+ * the morning charge instead — a real measurement beats a model, and the model
+ * exists only to cover days without one.
+ *
+ * `now` is injectable for tests; for past dates the day is treated as fully
+ * elapsed (16 h awake) so historical values are stable.
+ */
+export function bodyBattery(
+  logs: DailyLog[],
+  sessions: Session[],
+  date: string,
+  now: Date = new Date(),
+): BodyBattery {
+  const log = logs.find((l) => l.date === date);
+
+  // Morning charge — sleep 60%, recovery 40% (neutral fallbacks when unlogged).
+  const sleepComp = sleepComponentScore(log?.sleepHours, log?.sleepQuality) ?? 60;
+  let recoveryComp = 65;
+  if (log?.hrv != null && log.hrv > 0) {
+    const st = hrvLnStats(logs, date);
+    if (st) recoveryComp = zToScore(hrvZ(log.hrv, st));
+  } else if (log?.restingHr != null && log.restingHr > 0) {
+    const st = rhrStats(logs, date);
+    if (st) recoveryComp = zToScore(-rhrZ(log.restingHr, st));
+  }
+  const measured = typeof log?.bodyBattery === 'number' && log.bodyBattery > 0
+    ? clamp(log.bodyBattery, 0, 100)
+    : undefined;
+  const morning = measured ?? Math.round(
+    clamp(0.6 * sleepComp + 0.4 * recoveryComp - MORNING_CHARGE_OFFSET, 5, 100),
+  );
+
+  // Hours awake: today uses the clock (assumed 06:30 wake); past days are done.
+  const isToday = date === toDateString(now);
+  const hoursAwake = isToday
+    ? clamp(now.getHours() + now.getMinutes() / 60 - ASSUMED_WAKE_HOUR, 0, MAX_AWAKE_H)
+    : 16;
+  const awakeDrain = Math.round(BASE_DRAIN_PER_H * hoursAwake);
+
+  const trainingDrain = Math.round(
+    sessions
+      .filter((s) => s.date === date && isCompletedSession(s))
+      .reduce((a, s) => a + (s.loadScore ?? 0), 0) / LOAD_DRAIN_DIVISOR,
+  );
+
+  const value = Math.round(clamp(morning - awakeDrain - trainingDrain, 0, 100));
+  return { value, morning, trainingDrain, awakeDrain, measured: measured != null };
+}
+
+/** Band color for a battery value — matches the app's neon language. */
+export function batteryBand(value: number): { label: string; color: string } {
+  if (value >= 70) return { label: 'Charged', color: '#39FF6A' };
+  if (value >= 40) return { label: 'Steady',  color: '#2FE6FF' };
+  if (value >= 20) return { label: 'Low',     color: '#FF9A2E' };
+  return               { label: 'Depleted', color: '#FF2D6B' };
+}

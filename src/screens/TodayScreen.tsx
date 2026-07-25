@@ -18,6 +18,10 @@ import { calculateStreak } from '../streaks';
 import { WeekDaysRing } from '../components/WeekDaysRing';
 import { HolyMoonlightSword } from '../components/HolyMoonlightSword';
 import { AcwrCard } from '../components/AcwrCard';
+import { HealthSnapshotCard } from '../components/HealthSnapshotCard';
+import { CompetitionCard } from '../components/CompetitionCard';
+import { MonotonyCard } from '../components/MonotonyCard';
+import { calculateMonotony, competitionPhase } from '../training-plan';
 import { PlannedSessionModal } from '../components/PlannedSessionModal';
 import {
   getSessions, getSettings, seedDefaultsIfEmpty, updateSession, deleteSession,
@@ -26,7 +30,7 @@ import {
   migrateSleepQualityIfNeeded, migrateLoadScoresIfNeeded,
   getFoodEntriesForDate,
 } from '../storage';
-import { calculateWeeklyLoad } from '../load';
+import { calculateWeeklyLoad, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
 import { readinessBand } from '../readiness';
 import { weekRange, isInRange, todayString, parseDateString } from '../dates';
@@ -142,7 +146,7 @@ export default function TodayScreen() {
 
     const { startStr, endStr } = weekRange(new Date(), st.weekStartsOn);
     const weekSessions = s.filter((x) => isInRange(x.date, startStr, endStr));
-    const weekly = calculateWeeklyLoad(weekSessions, st.defaultWeeklyTargetLoad);
+    const weekly = calculateWeeklyLoad(weekSessions, st.defaultWeeklyTargetLoad, st.bodyWeightKg);
     const newMsg = generateSmartMessage(weekly, s);
     setSmartMessage(newMsg);
 
@@ -174,7 +178,7 @@ export default function TodayScreen() {
   const todayLog = dailyLogs.find((l) => l.date === today);
   const todaySessions = sessions.filter((s) => s.date === today);
   const planned = todaySessions.filter((s) => s.status === 'Planned');
-  const done = todaySessions.filter((s) => s.status === 'Completed' || s.status === 'Partial');
+  const done = todaySessions.filter(isCompletedSession);
 
   // Nutrition summary (today)
   const calConsumed = Math.round(foodEntries.reduce((a, e) => a + (e.calories || 0), 0));
@@ -187,6 +191,10 @@ export default function TodayScreen() {
 
   // Today's rolling ACWR (last 7 days through today) — replaces the removed Strain card.
   const loadFormToday = calculateLoadForm(sessions, dailyLogs, new Date());
+  // Athlete feedback: how varied the last 7 days were, and where the athlete
+  // sits relative to a target competition (both no-op without the data).
+  const monotony = calculateMonotony(sessions, new Date());
+  const phase = competitionPhase(settings.competitionDate, today);
 
   const { startStr, endStr } = weekRange(new Date(), settings.weekStartsOn);
   const weekSessions = sessions.filter((s) => isInRange(s.date, startStr, endStr));
@@ -203,7 +211,7 @@ export default function TodayScreen() {
   // Distinct days trained this week (any completed/partial non-Rest session).
   const daysTrained = new Set(
     weekSessions
-      .filter((s) => (s.status === 'Completed' || s.status === 'Partial') && s.type !== 'Rest')
+      .filter((s) => isCompletedSession(s) && s.type !== 'Rest')
       .map((s) => s.date),
   ).size;
   const wellness = calculateWellness(
@@ -346,10 +354,42 @@ export default function TodayScreen() {
         </FadeInView>
 
         <FadeInView delay={170}>
-          <AcwrCard loadForm={loadFormToday} title="Load form (ACWR) — last 7 days" />
+          <HealthSnapshotCard
+            date={today}
+            log={todayLog}
+            dailyLogs={dailyLogs}
+            sessions={sessions}
+            sleepNeedHours={settings.sleepNeedHours}
+          />
         </FadeInView>
 
+        {phase && (
+          <FadeInView delay={185}>
+            <CompetitionCard
+              phase={phase}
+              competitionName={settings.competitionName}
+              chronicWeeklyLoad={loadFormToday.chronicEwma}
+              weekLoad={weekly.completedLoad}
+              onPress={() => nav.navigate('Settings')}
+            />
+          </FadeInView>
+        )}
+
         <FadeInView delay={200}>
+          <AcwrCard
+            loadForm={loadFormToday}
+            title="Load form (ACWR) — last 7 days"
+            weekLoad={weekly.completedLoad}
+          />
+        </FadeInView>
+
+        {monotony && (
+          <FadeInView delay={215}>
+            <MonotonyCard monotony={monotony} />
+          </FadeInView>
+        )}
+
+        <FadeInView delay={230}>
           <DailyInsightCard
             insight={insight}
             loading={insightLoading}

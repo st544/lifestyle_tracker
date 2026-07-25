@@ -68,11 +68,11 @@ Then enter the URL + token on the phone (Settings → Cloud sync, enable + "Push
 
 | Screen | What you do there |
 |---|---|
-| Today | Hero date, training-readiness card (ring + HRV/sleep/load ratings + today's read), rolling-7-day ACWR card, daily log row (wellness ring), AI insight card, quick-add, today's sessions (tap a planned session to open the same holographic detail panel as Calendar), week summary, nutrition panel |
+| Today | Hero date, training-readiness card (ring + HRV/sleep/load ratings + today's read), daily log row (wellness ring), **Health Snapshot** (body battery, RHR, kcal, steps, VO2max, SpO2, sleep debt), EWMA ACWR gauge card with the adaptive optimal-load band, AI insight card, quick-add, today's sessions (tap a planned session to open the holographic detail panel), week summary, nutrition panel |
 | Calendar | Month view with session-type dots + wellness-tinted days, streak chips, milestone celebrations |
 | Add | Tiles per type, "Plan a session", saved templates |
 | This Week | Load bar vs target, completed/planned totals, 7-day averages, two ACWR (load form) cards — as-of-week-end and rolling-last-7-days, activity minutes/miles, meal-prep checklist, counts by type |
-| Trends | 4–26-week charts: weekly load, acute/chronic load (ACWR), sessions, minutes, miles, per-activity, wellness |
+| Trends | 4–26-week charts: weekly load, acute-vs-chronic EWMA line, sessions, minutes, miles, per-activity (BJJ/Lift/Run/Climb), wellness overlays with daily 1w/4w/8w spans, weekly HRV/sleep/quality/wellness/readiness lines |
 | Add Session | One-screen form with activity-specific fields (RPE, distance, elevation, calories, hiking difficulty auto-classified from distance+elevation, pack weight) + live load preview with a ⓘ breakdown |
 | Day Detail / Backfill | Per-day sessions with quick-add; one-tap catch-up for the last 7 days |
 | Daily Log | HRV, sleep hours/quality, resting HR, notes — drives wellness/readiness |
@@ -82,7 +82,7 @@ Then enter the URL + token on the phone (Settings → Cloud sync, enable + "Push
 
 ### Integrations
 
-- **intervals.icu** — the app's sole automatic sync source: activities AND wellness (HRV, resting HR, sleep hours, sleep quality) auto-import on app open (throttled to at most once every 15 minutes; "Sync now" in Settings forces an immediate sync). One-time setup: free intervals.icu account → connect Garmin → paste your personal API key into Settings. First sync pulls your **full intervals.icu history**. intervals.icu is **ground truth for all four biometrics** (its value overwrites the daily log) and, for activities, **replace-on-sync**: an import replaces a matching manual, planned, or Strava-era session — so you can plan a run to see its projected load and have it become the real Garmin activity once it syncs — while leaving a prior import you've *hand-edited* untouched. RPE is derived from HR zones; run subtypes from pace; a permanently-deleted session is never re-imported. (Replaced Strava — paywalled June 2026 — and Health Connect biometrics, both fully removed.)
+- **intervals.icu** — the app's sole automatic sync source: activities (with avg/max HR + time-in-zone) AND wellness (HRV, resting HR, sleep hours, sleep quality, VO2max, SpO2, steps) auto-import on app open (throttled to at most once every 15 minutes; "Sync now" in Settings forces an immediate sync). One-time setup: free intervals.icu account → connect Garmin → paste your personal API key into Settings. First sync pulls your **full intervals.icu history**. intervals.icu is **ground truth for all four biometrics** (its value overwrites the daily log) and, for activities, **replace-on-sync**: an import replaces a matching manual, planned, or Strava-era session — so you can plan a run to see its projected load and have it become the real Garmin activity once it syncs — while leaving a prior import you've *hand-edited* untouched. RPE is derived from HR zones; run subtypes from pace; a permanently-deleted session is never re-imported. (Replaced Strava — paywalled June 2026 — and Health Connect biometrics, both fully removed.)
 - **Anthropic API** — one Claude call per day builds a training recommendation for tomorrow from your last 14 days (bring your own key; cached, never more than one call per target date).
 - **USDA FoodData Central** — food search for the nutrition log (free key).
 
@@ -94,11 +94,11 @@ All keys are entered in-app, stored locally, and **stripped from exports and the
 
 Full formulas live in [CONTEXT.md](./CONTEXT.md) — treat that as the spec. In brief:
 
-- **Load** (per session) — a calorie/MET-equivalent model: `loadScore = baseEnergyEquivalent × stressMultiplier`, using real active calories when the watch provides them. Hiking uses a v3 energy × progressive-structural-premium model driven by distance + elevation + pack mass (an epic 25 mi / 4,200 ft day ≈ 6,700 pts; a short flat walk ≈ 300). The stress multiplier is RPE-adjusted for every RPE-aware type — Rock Climb, and (model v5) **Run and BJJ**, whose RPE is derived from heart-rate zones at import, so a zone-5 interval run no longer scores like an easy jog. Weekly target defaults to 4,000 pts. Zones: 0–40% Light · 40–70% Moderate · 70–90% Productive · 90–110% High · 110%+ Overreaching.
-- **Wellness** (0–100, today) — 40% HRV vs your 14-day baseline + 40% sleep (hours + quality) + 20% load balance (from ACWR). No HRV *and* no sleep logged → no score (deliberately).
-- **Readiness** (0–100, forward-looking) — 50% recovery (HRV trend, falling back to resting HR) + 35% sleep (last 3 nights, slope-aware) + 15% load. The Today hero card.
+- **Load** (per session) — a calorie/MET-equivalent model: `loadScore = baseEnergyEquivalent × stressMultiplier`, using real active calories when the watch provides them. Hiking uses a v3 energy × progressive-structural-premium model driven by distance + elevation + pack mass (an epic 25 mi / 4,200 ft day ≈ 6,700 pts; a short flat walk ≈ 300). **Imported Runs and BJJ (model v6) use a continuous, Edwards-TRIMP-style time-in-HR-zone intensity factor** — full zone resolution, so a zone-5 interval run scores like the effort it was; manual entries stay RPE-weighted; Lift/Rock Climb keep their RPE adjustments. Weekly target defaults to 4,000 pts. Zones: 0–40% Light · 40–70% Moderate · 70–90% Productive · 90–110% High · 110%+ Overreaching.
+- **Wellness** (0–100, today) — 40% HRV + 40% sleep (hours + quality) + 20% load balance (from ACWR). HRV is scored as a **z-score against your own 30-day ln(rMSSD) normal range** — Whoop/Garmin-style, judged against your variability rather than fixed thresholds. No HRV *and* no sleep logged → no score (deliberately).
+- **Readiness** (0–100, forward-looking) — 50% recovery (HRV z-score; resting-HR fallback plus an elevation modifier when RHR runs unusually high) + 35% sleep (last 3 nights, slope-aware) + 15% load (EWMA ACWR, completed sessions only) − a kicker when yesterday was unusually big. The Today hero card.
 
-Plus **ACWR** (acute:chronic workload ratio, 7d vs 28d) with an HRV/sleep-aware recovery adjustment — bands from Fresh (<0.8) to Spike (>2.0).
+Plus **EWMA ACWR** (exponentially-weighted acute:chronic workload ratio) with an HRV/sleep-aware recovery adjustment and an **adaptive optimal weekly band** (your chronic load × 0.8–1.3) shown on Today and This Week — bands from Fresh (<0.8) to Spike (>2.0). A **Health Snapshot** card on Today rounds it out: modeled body battery, resting HR vs baseline, kcal burned, steps, VO2max, SpO2, and 7-night sleep debt.
 
 > ⚠️ If you change any per-activity formula in `src/load.ts`, bump `CURRENT_LOAD_MODEL_VERSION` in `src/storage.ts` so historical sessions recompute onto the new scale.
 

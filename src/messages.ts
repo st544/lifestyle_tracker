@@ -1,5 +1,5 @@
 import { Session } from './types';
-import { WeeklyLoad, getLoadZone } from './load';
+import { WeeklyLoad, getLoadZone, isCompletedSession } from './load';
 import { subDays } from 'date-fns';
 import { toDateString } from './dates';
 
@@ -18,13 +18,13 @@ export function generateSmartMessage(
   const yesterdayHard = allSessions.some(
     (s) =>
       s.date === yesterday &&
-      (s.status === 'Completed' || s.status === 'Partial') &&
+      isCompletedSession(s) &&
       (s.intensity ?? 0) >= 7
   );
   const dayBeforeHard = allSessions.some(
     (s) =>
       s.date === dayBefore &&
-      (s.status === 'Completed' || s.status === 'Partial') &&
+      isCompletedSession(s) &&
       (s.intensity ?? 0) >= 7
   );
 

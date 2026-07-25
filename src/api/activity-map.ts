@@ -69,11 +69,19 @@ export function importSignature(s: {
   elevationGainFeet?: number;
   hikingDifficulty?: string;
   notes?: string;
+  avgHr?: number;
+  maxHr?: number;
+  hrZoneTimes?: number[];
 }): string {
+  // NOTE: extending this list intentionally invalidates every stored
+  // signature once — the next sync refreshes all UNMODIFIED prior imports,
+  // back-filling the new fields (user-edited imports stay protected because
+  // their stored sig already mismatches their content).
   return [
     s.type, s.subtype ?? '', s.durationMinutes, s.intensity ?? '',
     s.status, s.startTime ?? '', s.miles ?? '', s.activeCalories ?? '',
     s.elevationGainFeet ?? '', s.hikingDifficulty ?? '', s.notes ?? '',
+    s.avgHr ?? '', s.maxHr ?? '', s.hrZoneTimes?.join(',') ?? '',
   ].join('|');
 }
 

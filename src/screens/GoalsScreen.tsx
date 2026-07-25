@@ -112,12 +112,6 @@ export default function GoalsScreen() {
         <Text style={styles.saveBtnText}>Save goals</Text>
       </Pressable>
 
-      <Pressable style={styles.linkBtn} onPress={() => nav.navigate('Settings')}>
-        <Ionicons name="settings-outline" size={16} color={colors.textDim} />
-        <Text style={styles.linkBtnText}>Device settings, integrations & API keys</Text>
-        <Ionicons name="chevron-forward" size={16} color={colors.textDim} />
-      </Pressable>
-
       <View style={{ height: spacing.xxl }} />
     </ScrollView>
   );

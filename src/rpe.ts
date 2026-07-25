@@ -29,6 +29,28 @@
  * HR isn't usable so the caller can decide).
  */
 
+import { clamp } from './num';
+
+/**
+ * Sanitize an `icu_hr_zone_times` array into usable seconds-per-zone.
+ *
+ * Every consumer of zone data needs the same three things — reject arrays too
+ * short to describe a distribution, coerce junk entries to 0, and reject an
+ * all-zero total — so they share one implementation rather than three copies
+ * that could drift on what counts as "usable".
+ *
+ * Returns undefined when there's nothing to read; callers fall back to their
+ * non-HR path.
+ */
+export function normalizeZoneTimes(
+  zoneTimesSec: number[] | undefined | null,
+): { seconds: number[]; total: number } | undefined {
+  if (!Array.isArray(zoneTimesSec) || zoneTimesSec.length < 2) return undefined;
+  const seconds = zoneTimesSec.map((t) => (typeof t === 'number' && t > 0 ? t : 0));
+  const total = seconds.reduce((a, b) => a + b, 0);
+  return total > 0 ? { seconds, total } : undefined;
+}
+
 export interface RpeInputs {
   durationMinutes: number;
   averageHeartRate?: number;
@@ -103,9 +125,33 @@ export function inferRunSubtypeFromStats(input: {
   elevationGainFeet?: number;
   /** Source's raw activity-type string, e.g. "TrailRun" — checked case-insensitively. */
   sportType?: string;
+  /** Average HR for the run, when the watch recorded it. */
+  averageHeartRate?: number;
+  /** The athlete's max HR (Settings). */
+  userMaxHeartRate?: number;
 }): string | undefined {
-  const { miles, durationMinutes, elevationGainFeet, sportType } = input;
+  const {
+    miles, durationMinutes, elevationGainFeet, sportType,
+    averageHeartRate, userMaxHeartRate,
+  } = input;
   if ((sportType ?? '').toLowerCase() === 'trailrun') return 'Trail run';
+
+  // HEART RATE OUTRANKS PACE for the intensity call. Pace alone is a statement
+  // about the ground, not about the athlete: this user's real 3.23 mi run at
+  // 9:12/mi looks "easy" on the pace table but ran at 168 bpm — 88% of max,
+  // solidly threshold work. Terrain and distance rules below still win, since
+  // HR can't see a hill or an 11-mile long run.
+  const pctMax = averageHeartRate && userMaxHeartRate && userMaxHeartRate >= 120
+    ? averageHeartRate / userMaxHeartRate
+    : undefined;
+  const totalMi = miles && miles > 0 ? miles : 0;
+  const ftPerMi = totalMi > 0 && elevationGainFeet ? elevationGainFeet / totalMi : 0;
+  if (pctMax != null && totalMi < 11 && ftPerMi < 150) {
+    if (pctMax >= 0.90) return 'Race / time trial';
+    if (pctMax >= 0.85) return 'Intervals';
+    if (pctMax >= 0.78) return 'Tempo';
+    return 'Easy / Zone 2';
+  }
 
   const totalMiles = miles && miles > 0 ? miles : 0;
   const paceMinPerMile = totalMiles > 0 && durationMinutes > 0
@@ -137,10 +183,9 @@ export function inferRunSubtypeFromStats(input: {
  * `estimateRpe`).
  */
 export function estimateRpeFromZones(zoneTimesSec: number[] | undefined | null): number | undefined {
-  if (!Array.isArray(zoneTimesSec) || zoneTimesSec.length < 2) return undefined;
-  const clean = zoneTimesSec.map((t) => (typeof t === 'number' && t > 0 ? t : 0));
-  const total = clean.reduce((a, b) => a + b, 0);
-  if (total <= 0) return undefined;
+  const zones = normalizeZoneTimes(zoneTimesSec);
+  if (!zones) return undefined;
+  const { seconds: clean, total } = zones;
 
   const n = clean.length;
   let weighted = 0;
@@ -160,6 +205,61 @@ export function estimateRpeFromZones(zoneTimesSec: number[] | undefined | null):
   return Math.max(1, Math.min(10, Math.round(rpe)));
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
+/**
+ * RPE for a BJJ session — a different shape of problem from a run.
+ *
+ * A large part of any class is drilling, watching the instructor, resetting,
+ * and talking: that time sits in Z1 (sometimes Z2) and says nothing about how
+ * hard the session was. Time-weighting the WHOLE session, as the generic
+ * zone estimator does, therefore drags every class toward "easy" no matter how
+ * hard the rolls were.
+ *
+ * So this reads the WORKING portion instead — time in Z2 and above — and asks
+ * two questions: how intense was that working time, and how much of the class
+ * was working time at all? A class with 20 minutes of genuinely hard rolling
+ * rates higher than one with 20 minutes of light positional work, and both rate
+ * higher than a pure technique night. Peak HR then biases up, because a single
+ * all-out scramble is real even when the average hides it.
+ *
+ * Returns undefined when there's no usable zone data (caller falls back).
+ */
+export function estimateRpeForBjj(input: {
+  zoneTimesSec?: number[] | null;
+  maxHeartRateInActivity?: number;
+  userMaxHeartRate?: number;
+}): number | undefined {
+  const { zoneTimesSec, maxHeartRateInActivity, userMaxHeartRate } = input;
+  const zones = normalizeZoneTimes(zoneTimesSec);
+  if (!zones) return undefined;
+  const { seconds: clean, total } = zones;
+
+  const n = clean.length;
+  // Working time = Z2 and above. Z1 is the drilling/standing-around floor.
+  const workingSec = clean.slice(1).reduce((a, b) => a + b, 0);
+  const workingFrac = workingSec / total;
+
+  // Intensity of the working time only, spread across RPE ~4 (Z2) → 10 (Zn).
+  let workingRpe = 4;
+  if (workingSec > 0 && n > 2) {
+    let weighted = 0;
+    for (let i = 1; i < n; i++) {
+      weighted += clean[i] * (4 + 6 * ((i - 1) / (n - 2)));
+    }
+    workingRpe = weighted / workingSec;
+  }
+
+  // Scale toward a Z1-only floor of 3 when very little of the class was working
+  // time. 60%+ working time applies the full working intensity.
+  const scale = clamp(workingFrac / 0.6, 0.35, 1);
+  let rpe = 3 + (workingRpe - 3) * scale;
+
+  // Peak-effort bias — one maximal scramble matters even if brief.
+  if (maxHeartRateInActivity && userMaxHeartRate && userMaxHeartRate >= 120) {
+    const peakPct = maxHeartRateInActivity / userMaxHeartRate;
+    if (peakPct >= 0.97) rpe += 1.0;
+    else if (peakPct >= 0.92) rpe += 0.5;
+  }
+
+  return Math.max(1, Math.min(10, Math.round(rpe)));
 }
+

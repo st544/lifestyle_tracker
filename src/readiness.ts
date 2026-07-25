@@ -7,18 +7,28 @@
  *                 training load acting as a smaller modifier.
  *
  * Weighting (per user request):
- *     0.50 * recovery   — biggest signal. HRV vs 14-day baseline (+3-day trend)
- *                         when present; ELSE falls back to resting HR vs its own
- *                         baseline. HRV wins if both are logged.
+ *     0.50 * recovery   — biggest signal. HRV as a z-score against the user's
+ *                         own 30-day ln(rMSSD) mean ± SD (+3-day trend in
+ *                         z-space); resting HR is the fallback when HRV is
+ *                         missing AND an active modifier (−up to 10) when
+ *                         unusually elevated alongside good HRV.
  *     0.35 * sleepTrend — second; uses last 3 nights vs ideal 8h
- *     0.15 * loadBalance — small; mostly penalizes overreaching
+ *     0.15 * loadBalance — EWMA ACWR (shared curve with wellness); completed
+ *                         sessions only, so planned weeks don't move today.
+ * Plus a subtractive "yesterday-strain kicker" (−up to 8) when yesterday's
+ * load was > 1.5× the chronic daily rate.
  *
  * Missing components renormalize across whatever data IS present.
  */
 
 import { DailyLog, Session } from './types';
-import { rollingHrvBaseline, rollingRestingHrBaseline } from './hrv';
-import { calculateWeeklyLoad } from './load';
+import {
+  hrvLnStats, hrvZ, rhrStats, rhrZ, rollingHrvBaseline, rollingRestingHrBaseline, zToScore,
+} from './hrv';
+import { calculateWeeklyLoad, isCompletedSession } from './load';
+import { clamp } from './num';
+import { calculateLoadForm } from './load-form';
+import { loadBalanceFromAcwr } from './wellness';
 import {
   weekRange, isInRange, parseDateString, toDateString,
 } from './dates';
@@ -46,6 +56,14 @@ export interface ReadinessBreakdown {
   recoveryRaw?: number;        // today's HRV (ms) or resting HR (bpm)
   sleepQualityAvg3d?: number;  // mean sleep-quality (0-100) over last 3 nights
   weeklyLoadAbsolute?: number; // projected weekly loadScore total
+  /** z-score of the recovery reading vs the 30-day personal baseline (when stats exist). */
+  recoveryZ?: number;
+  /** Points subtracted for an unusually elevated resting HR alongside good HRV (0-10). */
+  rhrModifier?: number;
+  /** Points subtracted because yesterday was an unusually hard day (0-8). */
+  yesterdayKicker?: number;
+  /** The EWMA ACWR the load component was scored from. */
+  loadAcwr?: number;
 }
 
 export type TrendDirection = 'up' | 'down' | 'flat' | 'unknown';
@@ -165,17 +183,6 @@ function sleepTrendScore(
   return { score: combined, trend, avg3, qualityAvg3 };
 }
 
-/** Load balance — penalizes over-reaching, slight penalty for severe under-training. */
-function loadBalanceScore(weeklyPercent: number): { score: number; trend: TrendDirection } {
-  if (weeklyPercent <= 0) return { score: 70, trend: 'unknown' };
-  if (weeklyPercent < 40)  return { score: 75, trend: 'down' };
-  if (weeklyPercent < 60)  return { score: 90, trend: 'flat' };
-  if (weeklyPercent <= 90) return { score: 100, trend: 'flat' };
-  if (weeklyPercent <= 110) return { score: 80, trend: 'up' };
-  if (weeklyPercent <= 140) return { score: 50, trend: 'up' };
-  return { score: 20, trend: 'up' };
-}
-
 /**
  * Main entry: compute readiness for `date` (defaults to today) using the user's
  * full daily-log + session history and weekly load target.
@@ -193,27 +200,78 @@ export function calculateReadiness(
     toDateString(subDays(parseDateString(date), n)),
   );
 
-  // Recovery component — prefer HRV, fall back to resting HR.
+  // Recovery component — HRV primary, judged as a z-score against the
+  // user's own 30-day ln(rMSSD) mean ± SD when enough readings exist (the
+  // Whoop/Garmin methodology; see hrv.ts). Resting HR is BOTH the fallback
+  // when HRV is missing AND an active modifier when it's unusually elevated
+  // alongside a fine-looking HRV.
   let recovery: { score: number | null; trend: TrendDirection };
   let recoverySource: 'hrv' | 'restingHr' | null;
   let baseline: number | undefined;
   let recoveryRaw: number | undefined;
+  let recoveryZ: number | undefined;
+  let rhrModifier: number | undefined;
+
+  const lnStats = hrvLnStats(dailyLogs, date);
+  const rStats = rhrStats(dailyLogs, date);
+
   if (today?.hrv != null && today.hrv > 0) {
-    baseline = rollingHrvBaseline(dailyLogs, date);
+    recoverySource = 'hrv';
+    recoveryRaw = today.hrv;
     const recent3Hrv = recent3Dates
       .map((d) => dailyLogs.find((l) => l.date === d)?.hrv)
       .filter((v): v is number => typeof v === 'number' && v > 0);
-    recovery = hrvTrendScore(today.hrv, baseline, recent3Hrv);
-    recoverySource = 'hrv';
-    recoveryRaw = today.hrv;
+    if (lnStats) {
+      baseline = lnStats.displayMean;
+      const z = hrvZ(today.hrv, lnStats);
+      recoveryZ = Math.round(z * 100) / 100;
+      let score = zToScore(z);
+      // Trend kicker in z-space: is the 3-day mean sitting above/below normal?
+      let trend: TrendDirection = 'flat';
+      if (recent3Hrv.length >= 2) {
+        const mean3 = recent3Hrv.reduce((a, b) => a + b, 0) / recent3Hrv.length;
+        const z3 = hrvZ(mean3, lnStats);
+        if (z3 > 0.5) { trend = 'up'; score = clamp(score + 5, 0, 100); }
+        else if (z3 < -0.5) { trend = 'down'; score = clamp(score - 8, 0, 100); }
+      }
+      recovery = { score, trend };
+    } else {
+      // < 5 readings — legacy ratio path.
+      baseline = rollingHrvBaseline(dailyLogs, date);
+      recovery = hrvTrendScore(today.hrv, baseline, recent3Hrv);
+    }
+    // RHR modifier: elevated resting HR is independent strain evidence even
+    // when HRV looks fine — subtract up to 10 when RHR z-score exceeds +1.
+    if (recovery.score != null && rStats && today?.restingHr != null && today.restingHr > 0) {
+      const zr = rhrZ(today.restingHr, rStats);
+      if (zr > 1) {
+        rhrModifier = Math.min(10, Math.round((zr - 1) * 8));
+        recovery = { ...recovery, score: clamp(recovery.score - rhrModifier, 0, 100) };
+      }
+    }
   } else if (today?.restingHr != null && today.restingHr > 0) {
-    baseline = rollingRestingHrBaseline(dailyLogs, date);
+    recoverySource = 'restingHr';
+    recoveryRaw = today.restingHr;
     const recent3Rhr = recent3Dates
       .map((d) => dailyLogs.find((l) => l.date === d)?.restingHr)
       .filter((v): v is number => typeof v === 'number' && v > 0);
-    recovery = restingHrScore(today.restingHr, baseline, recent3Rhr);
-    recoverySource = 'restingHr';
-    recoveryRaw = today.restingHr;
+    if (rStats) {
+      baseline = rStats.displayMean;
+      const z = rhrZ(today.restingHr, rStats); // + = elevated = worse
+      recoveryZ = Math.round(z * 100) / 100;
+      let score = zToScore(-z);
+      let trend: TrendDirection = 'flat';
+      if (recent3Rhr.length >= 2) {
+        const mean3 = recent3Rhr.reduce((a, b) => a + b, 0) / recent3Rhr.length;
+        const z3 = rhrZ(mean3, rStats);
+        if (z3 > 0.5) { trend = 'down'; score = clamp(score - 8, 0, 100); }   // RHR rising → worsening
+        else if (z3 < -0.5) { trend = 'up'; score = clamp(score + 5, 0, 100); }
+      }
+      recovery = { score, trend };
+    } else {
+      baseline = rollingRestingHrBaseline(dailyLogs, date);
+      recovery = restingHrScore(today.restingHr, baseline, recent3Rhr);
+    }
   } else {
     recovery = { score: null, trend: 'unknown' };
     recoverySource = null;
@@ -234,11 +292,20 @@ export function calculateReadiness(
     .reverse();
   const sleep = sleepTrendScore(sleepHoursSeq, sleepQualSeq);
 
-  // Load: this week's projected % of target
+  // Load component — EWMA ACWR, same curve wellness uses (COMPLETED sessions
+  // only, so a hard week you merely PLANNED doesn't lower today's readiness).
+  // Weekly % of target is kept for display only.
   const { startStr, endStr } = weekRange(parseDateString(date), weekStartsOn);
   const weekSessions = sessions.filter((s) => isInRange(s.date, startStr, endStr));
   const weekly = calculateWeeklyLoad(weekSessions, weeklyTarget);
-  const load = loadBalanceScore(weekly.percentProjected);
+
+  const form = calculateLoadForm(sessions, dailyLogs, parseDateString(date));
+  const hasChronic = form.band !== 'unknown' && form.chronicEwma > 0;
+  const acwr = form.adjustedRatio > 0 ? form.adjustedRatio : form.ratio;
+  const loadScoreVal = loadBalanceFromAcwr(acwr, hasChronic);
+  const loadTrend: TrendDirection = !hasChronic ? 'unknown'
+    : acwr > 1.1 ? 'up' : acwr < 0.9 ? 'down' : 'flat';
+  const load = { score: loadScoreVal, trend: loadTrend };
 
   // Weighted composite, renormalize across present components
   const weights = [
@@ -253,7 +320,25 @@ export function calculateReadiness(
     weightSum += c.w;
     scoreSum += c.v * c.w;
   }
-  const score = weightSum > 0 ? Math.round(scoreSum / weightSum) : 0;
+  let score = weightSum > 0 ? Math.round(scoreSum / weightSum) : 0;
+
+  // Yesterday-strain kicker (Whoop-style strain → next-morning readiness):
+  // an unusually hard day costs readiness today even before HRV/sleep react.
+  let yesterdayKicker: number | undefined;
+  if (hasChronic && score > 0) {
+    const yesterday = toDateString(subDays(parseDateString(date), 1));
+    const yLoad = sessions
+      .filter((s) => s.date === yesterday && isCompletedSession(s))
+      .reduce((a, s) => a + (s.loadScore ?? 0), 0);
+    const chronicDaily = form.chronicEwma / 7;
+    if (chronicDaily > 0) {
+      const yRatio = yLoad / chronicDaily;
+      if (yRatio > 1.5) {
+        yesterdayKicker = Math.min(8, Math.round((yRatio - 1.5) * 6));
+        score = Math.max(0, score - yesterdayKicker);
+      }
+    }
+  }
 
   return {
     score,
@@ -270,6 +355,10 @@ export function calculateReadiness(
     recoveryRaw,
     sleepQualityAvg3d: sleep.qualityAvg3,
     weeklyLoadAbsolute: weekly.totalProjected,
+    recoveryZ,
+    rhrModifier,
+    yesterdayKicker,
+    loadAcwr: hasChronic ? Math.round(acwr * 100) / 100 : undefined,
   };
 }
 
@@ -281,6 +370,3 @@ export function readinessBand(score: number): { label: string; color: string; ve
   return                 { label: 'Recover',    color: '#EF4444', verdict: 'Rest or active recovery.' };
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
-}

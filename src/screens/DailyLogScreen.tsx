@@ -160,8 +160,9 @@ export default function DailyLogScreen() {
           </Text>
         </InfoSection>
         <InfoSection heading="HRV Rating">
-          Overnight HRV vs your rolling 14-day baseline. At or above baseline = 100; 25% below ≈ 50;
-          50%+ below = 0.
+          Overnight HRV as a z-score against your own last 30 days (log-transformed mean ± SD) — how
+          unusual today is FOR YOU, not a fixed percentage rule. At your average ≈ 88; 1 SD below ≈ 62;
+          2 SD below ≈ 30. Falls back to a 14-day baseline comparison until 5 readings exist.
         </InfoSection>
         <InfoSection heading="Sleep Rating">
           8–9h scores 100; 7h ≈ 85; under 7h is penalized; oversleeping mildly so. Blended 60/40

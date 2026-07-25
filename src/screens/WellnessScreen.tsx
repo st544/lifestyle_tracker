@@ -28,6 +28,9 @@ export default function WellnessScreen() {
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  // 0 = the current 7-day window (ending today); 1 = the 7 days before, etc.
+  // One offset drives ALL charts so the page reads as one time period.
+  const [weekOffset, setWeekOffset] = useState(0);
 
   const load = useCallback(async () => {
     const [logs, sess, st] = await Promise.all([
@@ -40,7 +43,7 @@ export default function WellnessScreen() {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  // Build the 7-day window, oldest → newest, with undefined for missing days.
+  // Build the displayed 7-day window, oldest → newest, missing days undefined.
   const dailySeries = useMemo(() => {
     const now = new Date();
     const out: Array<{
@@ -50,7 +53,7 @@ export default function WellnessScreen() {
       wellness: number | null;
     }> = [];
     for (let i = WINDOW_DAYS - 1; i >= 0; i--) {
-      const d = subDays(now, i);
+      const d = subDays(now, i + weekOffset * 7);
       const dateStr = toDateString(d);
       const log = dailyLogs.find((l) => l.date === dateStr);
       const wellness = log
@@ -61,13 +64,36 @@ export default function WellnessScreen() {
         : null;
       out.push({
         date: dateStr,
-        label: format(d, 'EEE'),
+        label: format(d, weekOffset === 0 ? 'EEE' : 'M/d'),
         log,
         wellness,
       });
     }
     return out;
-  }, [dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn]);
+  }, [dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn, weekOffset]);
+
+  const windowLabel = useMemo(() => {
+    const now = new Date();
+    const start = subDays(now, WINDOW_DAYS - 1 + weekOffset * 7);
+    const end = subDays(now, weekOffset * 7);
+    return weekOffset === 0
+      ? 'Last 7 days'
+      : `${format(start, 'MMM d')} – ${format(end, 'MMM d')}`;
+  }, [weekOffset]);
+
+  // Latest + average for each chart's series in the displayed window.
+  const seriesStats = (vals: Array<number | null | undefined>) => {
+    const nums = vals.filter((v): v is number => typeof v === 'number' && v > 0);
+    const latest = [...vals].reverse().find((v): v is number => typeof v === 'number' && v > 0);
+    const avg = nums.length > 0 ? nums.reduce((a, b) => a + b, 0) / nums.length : undefined;
+    return { latest, avg };
+  };
+  const wellnessStats = seriesStats(dailySeries.map((d) => d.wellness));
+  const hrvStatsRow = seriesStats(dailySeries.map((d) => d.log?.hrv));
+  const sleepStatsRow = seriesStats(dailySeries.map((d) => d.log?.sleepHours));
+  const qualityStatsRow = seriesStats(dailySeries.map((d) => d.log?.sleepQuality));
+
+  const stepWeek = (delta: number) => setWeekOffset((o) => Math.max(0, o + delta));
 
   const today = toDateString(new Date());
   // Baseline is the 14-day rolling mean ending TODAY (excludes today itself).
@@ -181,47 +207,68 @@ export default function WellnessScreen() {
         </LinearGradient>
       </View>
 
-      {/* Charts */}
-      <Section title="Wellness score" subtitle="Daily composite over last 7 days">
+      {/* Charts — all four share one ‹ › week window */}
+      <Section title="Wellness score" subtitle={windowLabel}>
+        <WeekNav
+          label={windowLabel} onStep={stepWeek} atCurrent={weekOffset === 0}
+          latest={wellnessStats.latest != null ? `${Math.round(wellnessStats.latest)}` : '—'}
+          avg={wellnessStats.avg != null ? `${Math.round(wellnessStats.avg)}` : '—'}
+        />
         <LineChart
           title="Wellness score"
           subtitle="Composite: HRV + sleep + load"
           series={wellnessSeries}
-          height={210}
+          height={200}
           targetLeft={75}
-          emptyMessage="No wellness data this week."
+          emptyMessage="No wellness data in this window."
         />
       </Section>
 
       <Section title="HRV" subtitle="Daily overnight HRV (ms)">
+        <WeekNav
+          label={windowLabel} onStep={stepWeek} atCurrent={weekOffset === 0}
+          latest={hrvStatsRow.latest != null ? `${Math.round(hrvStatsRow.latest)} ms` : '—'}
+          avg={hrvStatsRow.avg != null ? `${Math.round(hrvStatsRow.avg)} ms` : '—'}
+        />
         <LineChart
           title="HRV"
           subtitle={hrvBaseline ? `Baseline ${Math.round(hrvBaseline)} ms` : 'No baseline yet'}
           series={hrvSeries}
-          height={210}
+          height={200}
           targetLeft={hrvBaseline ?? undefined}
-          emptyMessage="No HRV logged this week."
+          emptyMessage="No HRV logged in this window."
         />
       </Section>
 
       <Section title="Sleep duration" subtitle="Hours slept per night">
+        <WeekNav
+          label={windowLabel} onStep={stepWeek} atCurrent={weekOffset === 0}
+          latest={sleepStatsRow.latest != null ? `${sleepStatsRow.latest.toFixed(1)}h` : '—'}
+          avg={sleepStatsRow.avg != null ? `${sleepStatsRow.avg.toFixed(1)}h` : '—'}
+        />
         <BarChart
           title="Sleep duration"
           data={sleepHoursData}
           color={zelda.rupeeBlue}
           format={(v) => (v === 0 ? '—' : `${v.toFixed(1)}h`)}
           target={8}
-          emptyMessage="No sleep logged this week."
+          showTotal={false}
+          emptyMessage="No sleep logged in this window."
         />
       </Section>
 
       <Section title="Sleep quality" subtitle="0-100">
+        <WeekNav
+          label={windowLabel} onStep={stepWeek} atCurrent={weekOffset === 0}
+          latest={qualityStatsRow.latest != null ? `${Math.round(qualityStatsRow.latest)}` : '—'}
+          avg={qualityStatsRow.avg != null ? `${Math.round(qualityStatsRow.avg)}` : '—'}
+        />
         <LineChart
           title="Sleep quality"
           series={sleepQualitySeries}
-          height={210}
+          height={200}
           targetLeft={80}
-          emptyMessage="No quality scores logged this week."
+          emptyMessage="No quality scores logged in this window."
         />
       </Section>
 
@@ -230,6 +277,37 @@ export default function WellnessScreen() {
       </Pressable>
       <View style={{ height: spacing.xxl }} />
     </ScrollView>
+  );
+}
+
+/** ‹ › week stepper + latest/avg readout, rendered above each chart. */
+function WeekNav({
+  label, onStep, atCurrent, latest, avg,
+}: {
+  label: string; onStep: (delta: number) => void; atCurrent: boolean;
+  latest: string; avg: string;
+}) {
+  return (
+    <View style={styles.weekNav}>
+      <View style={styles.weekNavArrows}>
+        <Pressable style={styles.weekNavBtn} onPress={() => onStep(1)} hitSlop={8}>
+          <Ionicons name="chevron-back" size={15} color={colors.text} />
+        </Pressable>
+        <Text style={styles.weekNavLabel}>{label}</Text>
+        <Pressable
+          style={[styles.weekNavBtn, atCurrent && { opacity: 0.35 }]}
+          onPress={() => { if (!atCurrent) onStep(-1); }}
+          hitSlop={8}
+          disabled={atCurrent}
+        >
+          <Ionicons name="chevron-forward" size={15} color={colors.text} />
+        </Pressable>
+      </View>
+      <Text style={styles.weekNavStats}>
+        Latest <Text style={styles.weekNavStatVal}>{latest}</Text>
+        {'  ·  '}Avg <Text style={styles.weekNavStatVal}>{avg}</Text>
+      </Text>
+    </View>
   );
 }
 
@@ -298,4 +376,18 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border, marginTop: spacing.md,
   },
   doneBtnText: { color: colors.text, fontWeight: '700' },
+
+  weekNav: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    marginBottom: spacing.sm,
+  },
+  weekNavArrows: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  weekNavBtn: {
+    width: 26, height: 26, borderRadius: 13,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
+  },
+  weekNavLabel: { color: colors.textDim, fontSize: fontSize.xs, fontWeight: '700', minWidth: 86, textAlign: 'center' },
+  weekNavStats: { color: colors.textDim, fontSize: fontSize.xs },
+  weekNavStatVal: { color: colors.text, fontWeight: '800' },
 });

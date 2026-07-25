@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Pressable, Alert,
+  Modal, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -9,12 +10,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, fontSize, radius } from '../theme';
 import { FoodEntry, Recipe, Session, Settings, DEFAULT_SETTINGS } from '../types';
 import {
-  getFoodEntriesForDate, addFoodEntry, deleteFoodEntry,
+  getFoodEntriesForDate, addFoodEntry, deleteFoodEntry, updateFoodEntry,
   getRecipes, deleteRecipe, getSettings, getSessionsForDate,
 } from '../storage';
 import { todayString, formatLong } from '../dates';
+import { isCompletedSession } from '../load';
 import { Section, Card } from '../components/Section';
 import { FoodSearchModal, PickedFood } from '../components/FoodSearchModal';
+import { FoodAmountPicker } from '../components/FoodAmountPicker';
+import { MacroStat } from '../components/MacroStat';
+import { householdPortions, scaleMacros } from '../api/usda';
 import * as haptics from '../haptics';
 import { toast } from '../toast';
 import { RootStackParamList } from '../navigation';
@@ -32,6 +37,9 @@ export default function NutritionScreen() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [searchOpen, setSearchOpen] = useState(false);
+  /** Entry being re-measured (tap a logged row), plus its pending amount. */
+  const [editing, setEditing] = useState<FoodEntry | null>(null);
+  const [editAmount, setEditAmount] = useState<{ grams: number; description: string } | null>(null);
 
   const load = useCallback(async () => {
     const [e, r, st, s] = await Promise.all([
@@ -52,7 +60,7 @@ export default function NutritionScreen() {
   const fat = round0(entries.reduce((sum, e) => sum + (e.fatG || 0), 0));
   const burned = Math.round(
     sessions
-      .filter((s) => s.status === 'Completed' || s.status === 'Partial')
+      .filter(isCompletedSession)
       .reduce((sum, s) => sum + (s.activeCalories || 0), 0),
   );
   const goal = settings.dailyCalorieGoal;
@@ -65,12 +73,52 @@ export default function NutritionScreen() {
       name: food.name,
       fdcId: food.fdcId,
       servingDescription: food.servingDescription,
+      grams: food.grams,
+      per100: food.per100,
       calories: food.macros.calories,
       proteinG: food.macros.proteinG,
       carbsG: food.macros.carbsG,
       fatG: food.macros.fatG,
     });
     toast.success(`Added ${food.macros.calories} kcal`);
+    load();
+  };
+
+  /**
+   * Open the amount editor for a logged entry. Only entries that carry their
+   * per-100g macros can be re-scaled; older ones (and recipe entries, which are
+   * a fixed unit) explain themselves rather than silently doing nothing.
+   */
+  const onEditEntry = (e: FoodEntry) => {
+    haptics.tap();
+    if (!e.per100) {
+      Alert.alert(
+        'Amount can’t be edited',
+        e.recipeId
+          ? 'Recipe entries are logged as a whole serving. Delete it and re-add to change the amount.'
+          : 'This entry was logged before amounts were editable. Delete it and search the food again.',
+      );
+      return;
+    }
+    setEditing(e);
+    setEditAmount({ grams: e.grams ?? 100, description: e.servingDescription ?? '' });
+  };
+
+  const saveEdit = async () => {
+    if (!editing || !editAmount || !editing.per100 || editAmount.grams <= 0) return;
+    const macros = scaleMacros(editing.per100, editAmount.grams);
+    await updateFoodEntry(editing.id, {
+      grams: editAmount.grams,
+      servingDescription: editAmount.description,
+      calories: macros.calories,
+      proteinG: macros.proteinG,
+      carbsG: macros.carbsG,
+      fatG: macros.fatG,
+    });
+    haptics.success();
+    toast.success('Amount updated');
+    setEditing(null);
+    setEditAmount(null);
     load();
   };
 
@@ -138,9 +186,9 @@ export default function NutritionScreen() {
           ) : null}
 
           <View style={styles.macroRow}>
-            <Macro label="Protein" value={protein} />
-            <Macro label="Carbs" value={carbs} />
-            <Macro label="Fat" value={fat} />
+            <MacroStat label="Protein" value={protein} />
+            <MacroStat label="Carbs" value={carbs} />
+            <MacroStat label="Fat" value={fat} />
           </View>
         </Card>
       </Section>
@@ -206,7 +254,8 @@ export default function NutritionScreen() {
         ) : (
           entries.map((e) => (
             <Card key={e.id} style={styles.entryCard}>
-              <View style={{ flex: 1 }}>
+              {/* The row itself is tappable — that's how you fix an amount. */}
+              <Pressable style={styles.entryTap} onPress={() => onEditEntry(e)}>
                 <Text style={styles.entryName} numberOfLines={2}>{e.name}</Text>
                 <Text style={styles.entryMeta}>
                   {e.servingDescription ? `${e.servingDescription} · ` : ''}
@@ -215,7 +264,8 @@ export default function NutritionScreen() {
                   {e.carbsG != null ? ` C${round0(e.carbsG)}` : ''}
                   {e.fatG != null ? ` F${round0(e.fatG)}` : ''}
                 </Text>
-              </View>
+              </Pressable>
+              <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
               <Pressable onPress={() => onDeleteEntry(e.id)} style={styles.trash} hitSlop={8}>
                 <Ionicons name="trash-outline" size={18} color={colors.danger} />
               </Pressable>
@@ -233,16 +283,43 @@ export default function NutritionScreen() {
         onPick={onPickFood}
         onMissingKey={() => nav.navigate('Goals')}
       />
-    </ScrollView>
-  );
-}
 
-function Macro({ label, value }: { label: string; value: number }) {
-  return (
-    <View style={styles.macro}>
-      <Text style={styles.macroVal}>{value}g</Text>
-      <Text style={styles.macroLabel}>{label}</Text>
-    </View>
+      {/* Edit the amount of an already-logged food. */}
+      <Modal
+        visible={editing !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditing(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle} numberOfLines={2}>{editing?.name}</Text>
+              <Pressable onPress={() => setEditing(null)} hitSlop={10}>
+                <Ionicons name="close" size={22} color={colors.textDim} />
+              </Pressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {editing?.per100 && (
+                <FoodAmountPicker
+                  portions={householdPortions({ description: editing.name })}
+                  per100={editing.per100}
+                  initialGrams={editing.grams ?? 100}
+                  onChange={(grams, description) => setEditAmount({ grams, description })}
+                />
+              )}
+              <Pressable style={styles.modalSave} onPress={saveEdit}>
+                <Ionicons name="checkmark" size={18} color="#0B0F14" />
+                <Text style={styles.modalSaveText}>Save amount</Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </ScrollView>
   );
 }
 
@@ -277,9 +354,6 @@ const styles = StyleSheet.create({
   barFill: { height: '100%', borderRadius: radius.pill },
 
   macroRow: { flexDirection: 'row', justifyContent: 'space-around', marginTop: spacing.md },
-  macro: { alignItems: 'center' },
-  macroVal: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },
-  macroLabel: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2 },
 
   actionRow: { flexDirection: 'row', gap: spacing.sm },
   addBtn: {
@@ -304,8 +378,31 @@ const styles = StyleSheet.create({
   recipeName: { flex: 1, color: colors.text, fontSize: fontSize.md, fontWeight: '700' },
   recipeKcal: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '700' },
 
-  entryCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  entryCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  entryTap: { flex: 1, paddingVertical: 2 },
   entryName: { color: colors.text, fontSize: fontSize.md, fontWeight: '700' },
   entryMeta: { color: colors.textDim, fontSize: fontSize.sm, marginTop: 2 },
   trash: { padding: 4 },
+
+  modalBackdrop: {
+    flex: 1, backgroundColor: '#000000AA',
+    justifyContent: 'center', padding: spacing.md,
+  },
+  modalSheet: {
+    backgroundColor: colors.surface, borderRadius: radius.xl,
+    borderWidth: 1, borderColor: colors.border,
+    paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.lg,
+    maxHeight: '90%',
+  },
+  modalHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    gap: spacing.md, marginBottom: spacing.xs,
+  },
+  modalTitle: { flex: 1, color: colors.text, fontSize: fontSize.lg, fontWeight: '800' },
+  modalSave: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    backgroundColor: colors.primary, borderRadius: radius.pill,
+    paddingVertical: 14, marginTop: spacing.lg,
+  },
+  modalSaveText: { color: '#0B0F14', fontWeight: '800', fontSize: fontSize.md },
 });

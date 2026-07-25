@@ -28,6 +28,9 @@ export default function SettingsScreen() {
   const nav = useNavigation<Nav>();
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [maxHr, setMaxHr] = useState<string>(String(DEFAULT_SETTINGS.maxHeartRate ?? 190));
+  const [sleepNeed, setSleepNeed] = useState<string>('8');
+  const [compDate, setCompDate] = useState<string>('');
+  const [compName, setCompName] = useState<string>('');
   const [restingHr, setRestingHr] = useState<string>(String(DEFAULT_SETTINGS.restingHeartRate ?? 60));
   const [bodyWeightLb, setBodyWeightLb] = useState<string>(
     String(Math.round((DEFAULT_SETTINGS.bodyWeightKg ?? 80) * 2.2046)),
@@ -50,6 +53,9 @@ export default function SettingsScreen() {
     getSettings().then((s) => {
       setSettings(s);
       setMaxHr(String(s.maxHeartRate ?? 190));
+      setSleepNeed(String(s.sleepNeedHours ?? 8));
+      setCompDate(s.competitionDate ?? '');
+      setCompName(s.competitionName ?? '');
       setRestingHr(String(s.restingHeartRate ?? 60));
       if (typeof s.bodyWeightKg === 'number') setBodyWeightLb(String(Math.round(s.bodyWeightKg * 2.2046)));
       setUsdaKey(s.usdaApiKey ?? '');
@@ -97,6 +103,9 @@ export default function SettingsScreen() {
       maxHeartRate: parseInt(maxHr, 10) || DEFAULT_SETTINGS.maxHeartRate,
       restingHeartRate: parseInt(restingHr, 10) || DEFAULT_SETTINGS.restingHeartRate,
       bodyWeightKg: lb > 0 ? +(lb / 2.2046).toFixed(1) : DEFAULT_SETTINGS.bodyWeightKg,
+      sleepNeedHours: (() => { const n = parseFloat(sleepNeed); return n >= 4 && n <= 12 ? n : undefined; })(),
+      competitionDate: /^\d{4}-\d{2}-\d{2}$/.test(compDate.trim()) ? compDate.trim() : undefined,
+      competitionName: compName.trim() || undefined,
       usdaApiKey: usdaKey.trim() || undefined,
       anthropicApiKey: apiKey.trim() || undefined,
       intervalsIcuEnabled: icuEnabled,
@@ -223,6 +232,44 @@ export default function SettingsScreen() {
             </View>
             <View style={styles.col} />
           </View>
+        </Card>
+      </Section>
+
+      <Section
+        title="Sleep need"
+        subtitle="Your own nightly target. Sleep debt is measured against this — leaving it at 8 h when you habitually sleep less pins the debt at its cap where it can never tell you anything."
+      >
+        <Card>
+          <View style={styles.twoColRow}>
+            <View style={styles.col}>
+              <Text style={styles.hrLabel}>Hours / night</Text>
+              <TextInput
+                style={styles.textInput} value={sleepNeed} onChangeText={setSleepNeed}
+                keyboardType="decimal-pad" placeholder="8" placeholderTextColor={colors.textFaint}
+              />
+            </View>
+            <View style={styles.col} />
+          </View>
+        </Card>
+      </Section>
+
+      <Section
+        title="Competition"
+        subtitle="Set a target date and Today shows your phase — base, build, peak, taper, race week — with a weekly load target scaled to the fitness you've actually built."
+      >
+        <Card>
+          <Text style={styles.hrLabel}>Event name</Text>
+          <TextInput
+            style={styles.textInput} value={compName} onChangeText={setCompName}
+            placeholder="e.g. IBJJF Open" placeholderTextColor={colors.textFaint}
+          />
+          <Text style={[styles.hrLabel, { marginTop: spacing.md }]}>Date (YYYY-MM-DD)</Text>
+          <TextInput
+            style={styles.textInput} value={compDate} onChangeText={setCompDate}
+            placeholder="2026-10-18" placeholderTextColor={colors.textFaint}
+            keyboardType="numbers-and-punctuation"
+          />
+          <Text style={styles.hint}>Leave the date blank to hide the competition card.</Text>
         </Card>
       </Section>
 

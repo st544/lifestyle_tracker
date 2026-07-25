@@ -11,6 +11,7 @@ import {
   getDailyLog, upsertDailyLog, getDailyLogs, getSessions, getSettings,
 } from '../storage';
 import { formatLong, parseDateString, toDateString, todayString } from '../dates';
+import { isCompletedSession } from '../load';
 import { addDays, format } from 'date-fns';
 import { calculateWellness, wellnessBand } from '../wellness';
 import { SessionCard } from '../components/SessionCard';
@@ -101,7 +102,7 @@ export default function DayDetailScreen() {
   };
 
   const planned = sessions.filter((s) => s.status === 'Planned');
-  const done = sessions.filter((s) => s.status === 'Completed' || s.status === 'Partial');
+  const done = sessions.filter(isCompletedSession);
   const other = sessions.filter((s) => s.status === 'Skipped' || s.status === 'Moved');
 
   const hasAnyWellness =

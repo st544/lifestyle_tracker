@@ -11,6 +11,7 @@ import { RecipeIngredient, Settings, DEFAULT_SETTINGS } from '../types';
 import { addRecipe, getSettings } from '../storage';
 import { Section, Card } from '../components/Section';
 import { FoodSearchModal, PickedFood } from '../components/FoodSearchModal';
+import { MacroStat } from '../components/MacroStat';
 import * as haptics from '../haptics';
 import { toast } from '../toast';
 import { RootStackParamList } from '../navigation';
@@ -91,9 +92,9 @@ export default function RecipeBuilderScreen() {
       <View style={styles.totalCard}>
         <Text style={styles.totalKcal}>{Math.round(totals.calories)} <Text style={styles.totalUnit}>kcal</Text></Text>
         <View style={styles.macroRow}>
-          <Macro label="Protein" value={round1(totals.proteinG)} />
-          <Macro label="Carbs" value={round1(totals.carbsG)} />
-          <Macro label="Fat" value={round1(totals.fatG)} />
+          <MacroStat label="Protein" value={round1(totals.proteinG)} />
+          <MacroStat label="Carbs" value={round1(totals.carbsG)} />
+          <MacroStat label="Fat" value={round1(totals.fatG)} />
         </View>
       </View>
 
@@ -141,15 +142,6 @@ export default function RecipeBuilderScreen() {
   );
 }
 
-function Macro({ label, value }: { label: string; value?: number }) {
-  return (
-    <View style={styles.macro}>
-      <Text style={styles.macroVal}>{value != null ? `${value}g` : '—'}</Text>
-      <Text style={styles.macroLabel}>{label}</Text>
-    </View>
-  );
-}
-
 function round1(v: number): number { return Math.round(v * 10) / 10; }
 
 const styles = StyleSheet.create({
@@ -173,9 +165,6 @@ const styles = StyleSheet.create({
   totalKcal: { color: colors.text, fontSize: fontSize.display, fontWeight: '900', letterSpacing: -1 },
   totalUnit: { color: colors.textDim, fontSize: fontSize.md, fontWeight: '700' },
   macroRow: { flexDirection: 'row', gap: spacing.xl, marginTop: spacing.sm },
-  macro: { alignItems: 'center' },
-  macroVal: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },
-  macroLabel: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2 },
 
   addBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,

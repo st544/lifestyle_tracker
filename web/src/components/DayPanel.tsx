@@ -93,6 +93,9 @@ export function DayPanel({
             <LogStat label="Rest HR" value={log.restingHr != null ? `${log.restingHr} bpm` : '—'} />
             <LogStat label="Sleep" value={log.sleepHours != null ? `${log.sleepHours.toFixed(1)} h` : '—'} />
             <LogStat label="Quality" value={log.sleepQuality != null ? `${log.sleepQuality}/100` : '—'} />
+            <LogStat label="Steps" value={log.steps != null ? log.steps.toLocaleString() : '—'} />
+            <LogStat label="SpO2" value={log.spo2 != null ? `${log.spo2}%` : '—'} />
+            <LogStat label="VO2max" value={log.vo2max != null ? log.vo2max.toFixed(1) : '—'} />
           </div>
         ) : (
           <p className="dim">Nothing logged.</p>

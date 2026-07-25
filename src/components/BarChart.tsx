@@ -19,11 +19,13 @@ interface Props {
   /** Value for the dashed target line. Optional. */
   target?: number;
   emptyMessage?: string;
+  /** Hide the Total stat (e.g. sleep hours — a summed total is meaningless). */
+  showTotal?: boolean;
 }
 
 export function BarChart({
   title, subtitle, data, color = colors.primary,
-  height = 150, format, target, emptyMessage,
+  height = 150, format, target, emptyMessage, showTotal = true,
 }: Props) {
   const [w, setW] = useState(0);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
@@ -94,7 +96,7 @@ export function BarChart({
         <View style={styles.stats}>
           <Stat label="Latest" value={fmt(latest)} />
           <Stat label="Avg" value={fmt(avg)} />
-          <Stat label="Total" value={fmt(total)} />
+          {showTotal ? <Stat label="Total" value={fmt(total)} /> : null}
         </View>
       </View>
 

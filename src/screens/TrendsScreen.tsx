@@ -8,9 +8,10 @@ import {
   Session, SessionType, Settings, DEFAULT_SETTINGS, DailyLog,
 } from '../types';
 import { getSessions, getSettings, getDailyLogs } from '../storage';
-import { calculateWeeklyLoad, isRecoveryType } from '../load';
+import { calculateWeeklyLoad, isRecoveryType, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
 import { calculateWellness } from '../wellness';
+import { calculateReadiness } from '../readiness';
 import { weekRange, isInRange, toDateString, parseDateString } from '../dates';
 import { Section, Card } from '../components/Section';
 import { BarChart, BarPoint } from '../components/BarChart';
@@ -30,7 +31,7 @@ interface WeekStats {
   recoveryMinutes: number;
   miles: number;
   byType: Partial<Record<SessionType, number>>;
-  // ACWR components as of this week's end (acute = rolling 7d, chronic = 28d avg)
+  // EWMA ACWR components as of this week's end (weekly-equivalent rates)
   acuteLoad: number;
   chronicLoad: number;
 }
@@ -46,6 +47,11 @@ export default function TrendsScreen() {
   const [showHrv, setShowHrv] = useState(true);
   const [showSleep, setShowSleep] = useState(true);
   const [showQuality, setShowQuality] = useState(false);
+  // Daily-mode-only range override for the Wellness-over-time chart. Resets
+  // to the default (4w) whenever the mode flips back to weekly, which snaps
+  // the chart back to the global range behavior.
+  const [dailySpan, setDailySpan] = useState<'1w' | '4w' | '8w'>('4w');
+  const DAILY_SPAN_DAYS: Record<'1w' | '4w' | '8w', number> = { '1w': 7, '4w': 28, '8w': 56 };
 
   const load = useCallback(async () => {
     const [s, st, logs] = await Promise.all([
@@ -66,7 +72,7 @@ export default function TrendsScreen() {
       const r = weekRange(ref, settings.weekStartsOn);
       const inWeek = sessions.filter(
         (s) => isInRange(s.date, r.startStr, r.endStr) &&
-               (s.status === 'Completed' || s.status === 'Partial')
+               isCompletedSession(s)
       );
       let workoutMinutes = 0;
       let recoveryMinutes = 0;
@@ -80,7 +86,7 @@ export default function TrendsScreen() {
         else workoutMinutes += s.durationMinutes;
         if (s.type === 'Run' && typeof s.miles === 'number') miles += s.miles;
       }
-      // ACWR at this week's end — acute (7d) and chronic (28d avg) load.
+      // EWMA ACWR at this week's end (weekly-equivalent acute/chronic rates).
       const lf = calculateLoadForm(sessions, dailyLogs, r.end);
       out.push({
         startStr: r.startStr,
@@ -91,17 +97,53 @@ export default function TrendsScreen() {
         recoveryMinutes,
         miles,
         byType,
-        acuteLoad: lf.acuteLoad,
-        chronicLoad: lf.chronicLoad,
+        acuteLoad: lf.acuteEwma,
+        chronicLoad: lf.chronicEwma,
       });
     }
     return out;
   }, [sessions, dailyLogs, settings.weekStartsOn, range]);
 
   const loadData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.load }));
-  const acuteData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.acuteLoad }));
-  const chronicData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.chronicLoad }));
   const sessionsData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.sessions }));
+
+  // Combined acute-vs-chronic EWMA line series (one chart, two lines).
+  const acwrSeries: LineSeries[] = [
+    {
+      name: 'Acute',
+      color: zelda.rupeeBlue,
+      data: weekly.map((w) => ({ label: w.label, value: w.acuteLoad > 0 ? w.acuteLoad : null })),
+      yAxis: 'left',
+      format: (v) => `${Math.round(v)}`,
+    },
+    {
+      name: 'Chronic',
+      color: zelda.rupeePurple,
+      data: weekly.map((w) => ({ label: w.label, value: w.chronicLoad > 0 ? w.chronicLoad : null })),
+      yAxis: 'left',
+      format: (v) => `${Math.round(v)}`,
+    },
+  ];
+
+  // Weekly-average Training Readiness (memoized — ~7 readiness calls per
+  // displayed week; skip days with no recovery AND no sleep signal).
+  const readinessWeekly = useMemo(() => {
+    const loggedDates = new Set(dailyLogs.map((l) => l.date));
+    return weekly.map((w) => {
+      const scores: number[] = [];
+      for (let dayIdx = 0; dayIdx < 7; dayIdx++) {
+        const d = toDateString(addDays(parseDateString(w.startStr), dayIdx));
+        if (!loggedDates.has(d)) continue;
+        const log = dailyLogs.find((l) => l.date === d);
+        if (!log) continue;
+        const hasSignal = (log.hrv ?? 0) > 0 || (log.restingHr ?? 0) > 0 || (log.sleepHours ?? 0) > 0;
+        if (!hasSignal) continue;
+        scores.push(calculateReadiness(d, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn).score);
+      }
+      const avg = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+      return { label: w.label, value: avg };
+    });
+  }, [weekly, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn]);
   const workoutMinData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.workoutMinutes }));
   const milesData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.miles }));
 
@@ -154,9 +196,10 @@ export default function TrendsScreen() {
   const sleepQualityData: BarPoint[] = wellnessWeekly.map((w) => ({ label: w.label, value: w.sleepQuality }));
   const wellnessData:     BarPoint[] = wellnessWeekly.map((w) => ({ label: w.label, value: w.wellness }));
 
-  // --- Daily series for the line-chart view (covers the same range × 7 days)
+  // --- Daily series for the line-chart view — spans the daily-mode chip
+  // selection (1w/4w/8w), independent of the global weekly range selector.
   const dailySeries = useMemo(() => {
-    const days = range * 7;
+    const days = DAILY_SPAN_DAYS[dailySpan];
     const now = new Date();
     const out: Array<{ label: string; date: string; hrv: number | null; sleepHours: number | null; sleepQuality: number | null }> = [];
     for (let i = days - 1; i >= 0; i--) {
@@ -172,7 +215,7 @@ export default function TrendsScreen() {
       });
     }
     return out;
-  }, [dailyLogs, range]);
+  }, [dailyLogs, dailySpan]);
 
   // Build LineSeries for the user's current toggles
   const lineSeries: LineSeries[] = useMemo(() => {
@@ -248,18 +291,11 @@ export default function TrendsScreen() {
             color={colors.primary}
             emptyMessage="No completed sessions yet."
           />
-          <BarChart
-            title="Acute load (ACWR)"
-            subtitle="Rolling 7-day load at each week's end — the ACWR numerator"
-            data={acuteData}
-            color={zelda.rupeeBlue}
-            emptyMessage="No completed sessions yet."
-          />
-          <BarChart
-            title="Chronic load (ACWR)"
-            subtitle="28-day average per week — the ACWR baseline (denominator)"
-            data={chronicData}
-            color={zelda.rupeePurple}
+          <LineChart
+            title="Acute vs chronic load"
+            subtitle="EWMA weekly rates — acute above chronic = building"
+            series={acwrSeries}
+            height={200}
             emptyMessage="Log a few weeks of sessions to build a baseline."
           />
           <BarChart
@@ -294,7 +330,7 @@ export default function TrendsScreen() {
         <View style={styles.modeRow}>
           <Pressable
             style={[styles.modeBtn, lineMode === 'weekly' && styles.modeBtnActive]}
-            onPress={() => { haptics.tap(); setLineMode('weekly'); }}
+            onPress={() => { haptics.tap(); setLineMode('weekly'); setDailySpan('4w'); }}
           >
             <Text style={[styles.modeText, lineMode === 'weekly' && styles.modeTextActive]}>Weekly avg</Text>
           </Pressable>
@@ -305,6 +341,23 @@ export default function TrendsScreen() {
             <Text style={[styles.modeText, lineMode === 'daily' && styles.modeTextActive]}>Daily</Text>
           </Pressable>
         </View>
+        {/* Daily-only span chips — this chart only; weekly mode snaps back */}
+        {lineMode === 'daily' && (
+          <View style={styles.spanRow}>
+            {(['1w', '4w', '8w'] as const).map((s) => {
+              const active = dailySpan === s;
+              return (
+                <Pressable
+                  key={s}
+                  style={[styles.spanChip, active && { backgroundColor: colors.primary, borderColor: colors.primary }]}
+                  onPress={() => { haptics.tap(); setDailySpan(s); }}
+                >
+                  <Text style={[styles.spanText, active && { color: '#0B0F14' }]}>{s}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
         {/* Metric chips */}
         <View style={styles.metricRow}>
           <MetricChip label="HRV" color={zelda.skyTeal} active={showHrv}
@@ -351,6 +404,7 @@ export default function TrendsScreen() {
             color={zelda.rupeeBlue}
             format={(v) => `${v.toFixed(1)}h`}
             target={8}
+            showTotal={false}
             emptyMessage="No sleep logged in this window yet."
           />
           <LineChart
@@ -381,12 +435,26 @@ export default function TrendsScreen() {
             targetLeft={75}
             emptyMessage="No wellness data in this window yet."
           />
+          <LineChart
+            title="Training readiness"
+            subtitle="Avg daily readiness per week (recovery + sleep + load form)"
+            series={[{
+              name: 'Readiness',
+              color: colors.primary,
+              data: readinessWeekly,
+              yAxis: 'left',
+              format: (v) => `${Math.round(v)}`,
+            }]}
+            height={200}
+            targetLeft={70}
+            emptyMessage="No readiness data in this window yet."
+          />
         </View>
       </Section>
 
       <Section title="By activity" style={{ marginTop: spacing.lg }}>
         <View style={{ gap: spacing.md }}>
-          {(['BJJ', 'Lift'] as SessionType[]).map((t) => (
+          {(['BJJ', 'Lift', 'Run', 'Rock Climb'] as SessionType[]).map((t) => (
             <BarChart
               key={t}
               title={t}
@@ -463,4 +531,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm,
     marginBottom: spacing.sm,
   },
+  spanRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },
+  spanChip: {
+    paddingHorizontal: spacing.md, paddingVertical: 6,
+    borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  spanText: { color: colors.text, fontWeight: '700', fontSize: fontSize.xs },
 });

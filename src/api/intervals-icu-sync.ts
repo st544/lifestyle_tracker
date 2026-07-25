@@ -40,11 +40,13 @@ import { Session, Settings, DEFAULT_SETTINGS, HikingDifficulty, SessionStatus } 
 import {
   addSession, getDailyLogs, getIgnoredFingerprints, getIntervalsIcuSyncState, getSessions,
   getSettings, replaceSession, saveIntervalsIcuSyncState, saveSettings, sessionFingerprint,
-  upsertDailyLog,
+  updateSession, upsertDailyLog,
 } from '../storage';
 import { toDateString } from '../dates';
 import { calculateLoadScore, classifyHikingDifficulty } from '../load';
-import { estimateRpe, estimateRpeFromZones, inferRunSubtype, inferRunSubtypeFromStats } from '../rpe';
+import {
+  estimateRpe, estimateRpeForBjj, estimateRpeFromZones, inferRunSubtype, inferRunSubtypeFromStats,
+} from '../rpe';
 import {
   IcuActivity, IcuWellness, fetchActivities, fetchWellness,
 } from './intervals-icu';
@@ -134,6 +136,7 @@ export async function syncIntervalsIcu(force = false): Promise<IntervalsIcuSyncR
   let replaced = 0;           // overwrote a manual/planned/Strava/legacy session
   let refreshed = 0;          // re-applied an unmodified prior import (data changed)
   let protectedEdits = 0;     // left a user-edited import untouched
+  let hrBackfilled = 0;       // user-edited import that gained missing HR data
   let unchanged = 0;          // prior import, nothing changed → no write
   let skipped = 0;            // permanently-deleted (ignore list)
   let errored = 0;
@@ -173,9 +176,29 @@ export async function syncIntervalsIcu(force = false): Promise<IntervalsIcuSyncR
       // 1. A prior import of THIS exact activity (by externalId)?
       const prior = session.externalId ? byExternalId.get(session.externalId) : undefined;
       if (prior) {
-        const wasModified = prior.importSig == null || importSignature(prior) !== prior.importSig;
+        // "Modified?" must tolerate signature-FORMAT growth: an import stored
+        // under an older, shorter field list recomputes to `<old sig>|<new
+        // empty fields>` — that's format drift, not a user edit. Prefix-match
+        // covers it (fields are only ever appended).
+        const recomputed = importSignature(prior);
+        const sigIntact = recomputed === prior.importSig
+          || (prior.importSig != null && recomputed.startsWith(prior.importSig + '|'));
+        const wasModified = prior.importSig == null || !sigIntact;
         if (wasModified) {
-          protectedEdits += 1;                        // leave the user's edits alone
+          // The user edited this import, so its editable fields are off limits.
+          // But avgHr/maxHr/hrZoneTimes are READ-ONLY measurements the user
+          // cannot have changed, and without them the session scores on the
+          // manual RPE path instead of the HR one. Back-fill just those (which
+          // re-derives loadScore) and leave everything else exactly as edited.
+          // Without this, any import the user ever touched — most runs — stays
+          // permanently HR-less.
+          const hrPatch = hrBackfillPatch(prior, session);
+          if (hrPatch) {
+            await updateSession(prior.id, hrPatch);
+            hrBackfilled += 1;
+          } else {
+            protectedEdits += 1;                      // leave the user's edits alone
+          }
         } else if (session.importSig === prior.importSig) {
           unchanged += 1;                             // nothing changed on either side
         } else {
@@ -220,6 +243,7 @@ export async function syncIntervalsIcu(force = false): Promise<IntervalsIcuSyncR
   console.warn(
     `intervals.icu sync: fetched ${activities.length}, new ${importedSessions}, ` +
     `replaced ${replaced}, refreshed ${refreshed}, protected ${protectedEdits}, ` +
+    `hr-backfilled ${hrBackfilled}, ` +
     `unchanged ${unchanged}, deleted-skip ${skipped}, unmapped ${unmapped}, ` +
     `no-duration ${missingDuration}, errored ${errored}` +
     (needsFullBackfill ? ' (full history backfill)' : '') +
@@ -264,6 +288,34 @@ export async function syncIntervalsIcu(force = false): Promise<IntervalsIcuSyncR
   };
 }
 
+// --- HR back-fill for user-edited imports ----------------------------------
+
+const sameZones = (a?: number[], b?: number[]): boolean =>
+  (a?.join(',') ?? '') === (b?.join(',') ?? '');
+
+/**
+ * The read-only HR measurements an already-edited import is missing (or has
+ * stale), or null when it's already up to date.
+ *
+ * These three fields can't be edited in the app, so copying them onto a
+ * protected session can't clobber user intent — but they DO change its load
+ * score, because Run/BJJ read the zone distribution. Returning null when
+ * nothing differs keeps the sync from re-writing (and churning `updatedAt` on)
+ * the same sessions forever.
+ */
+function hrBackfillPatch(
+  prior: Session,
+  incoming: Omit<Session, 'id' | 'createdAt' | 'updatedAt'>,
+): Partial<Session> | null {
+  const patch: Partial<Session> = {};
+  if (incoming.avgHr != null && incoming.avgHr !== prior.avgHr) patch.avgHr = incoming.avgHr;
+  if (incoming.maxHr != null && incoming.maxHr !== prior.maxHr) patch.maxHr = incoming.maxHr;
+  if (incoming.hrZoneTimes?.length && !sameZones(incoming.hrZoneTimes, prior.hrZoneTimes)) {
+    patch.hrZoneTimes = incoming.hrZoneTimes;
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
 // --- Wellness → DailyLog patch ---------------------------------------------
 
 const has = (v: number | null | undefined): v is number => typeof v === 'number' && v > 0;
@@ -273,20 +325,27 @@ const has = (v: number | null | undefined): v is number => typeof v === 'number'
  * nothing to write. intervals.icu's Garmin-sourced values are ground truth:
  * every field it has OVERWRITES the existing log, unconditionally.
  */
+type WellnessPatchFields = {
+  hrv: number; restingHr: number; sleepHours: number; sleepQuality: number;
+  vo2max: number; spo2: number; steps: number; bodyBattery: number;
+};
+
 function wellnessToLogPatch(
   w: IcuWellness,
-  existing: { hrv?: number; restingHr?: number; sleepHours?: number; sleepQuality?: number } | undefined,
-): ({ date: string } & Partial<{ hrv: number; restingHr: number; sleepHours: number; sleepQuality: number }>) | null {
+  existing: Partial<WellnessPatchFields> | undefined,
+): ({ date: string } & Partial<WellnessPatchFields>) | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(w.id ?? '')) return null;
 
-  const patch: { date: string } & Partial<{
-    hrv: number; restingHr: number; sleepHours: number; sleepQuality: number;
-  }> = { date: w.id };
+  const patch: { date: string } & Partial<WellnessPatchFields> = { date: w.id };
 
   if (has(w.hrv)) patch.hrv = Math.round(w.hrv * 10) / 10;
   if (has(w.restingHR)) patch.restingHr = Math.round(w.restingHR);
   if (has(w.sleepSecs)) patch.sleepHours = Math.round((w.sleepSecs / 3600) * 10) / 10;
   if (has(w.sleepScore)) patch.sleepQuality = Math.round(Math.min(100, Math.max(1, w.sleepScore)));
+  if (has(w.vo2max)) patch.vo2max = Math.round(w.vo2max * 10) / 10;
+  if (has(w.spO2)) patch.spo2 = Math.round(Math.min(100, Math.max(50, w.spO2)));
+  if (has(w.steps)) patch.steps = Math.round(w.steps);
+  if (has(w.bodyBattery)) patch.bodyBattery = Math.round(Math.min(100, Math.max(0, w.bodyBattery)));
 
   // No-op guard: skip the upsert unless at least one field intervals.icu
   // HAS differs from what's logged. Only patch-present fields count — a
@@ -294,7 +353,7 @@ function wellnessToLogPatch(
   // register as a "difference" (that would re-upsert the same day on every
   // sync, churning updatedAt and mis-ranking the phone in the LWW cloud
   // merge). Also returns null when the patch carries no fields at all.
-  const FIELDS = ['hrv', 'restingHr', 'sleepHours', 'sleepQuality'] as const;
+  const FIELDS = ['hrv', 'restingHr', 'sleepHours', 'sleepQuality', 'vo2max', 'spo2', 'steps', 'bodyBattery'] as const;
   const changed = FIELDS.some((k) => patch[k] !== undefined && patch[k] !== existing?.[k]);
   return changed ? patch : null;
 }
@@ -323,9 +382,17 @@ function activityToSession(
   const durationMinutes = Math.max(1, Math.round(movingSec / 60));
   const maxHr = settings.maxHeartRate ?? DEFAULT_SETTINGS.maxHeartRate!;
   // Prefer time-in-HR-zone (captures zone-5 bursts an average-HR estimate
-  // misses); fall back to avg/max HR, then to a type default.
+  // misses); fall back to avg/max HR, then to a type default. BJJ gets its own
+  // estimator — most of a class is Z1 drilling, so the generic time-weighted
+  // read understates every session (see estimateRpeForBjj).
   const rpe =
-    estimateRpeFromZones(act.icu_hr_zone_times) ??
+    (type === 'BJJ'
+      ? estimateRpeForBjj({
+          zoneTimesSec: act.icu_hr_zone_times,
+          maxHeartRateInActivity: act.max_heartrate ?? undefined,
+          userMaxHeartRate: maxHr,
+        })
+      : estimateRpeFromZones(act.icu_hr_zone_times)) ??
     estimateRpe({
       durationMinutes,
       averageHeartRate: act.average_heartrate ?? undefined,
@@ -345,6 +412,8 @@ function activityToSession(
       durationMinutes: movingSec / 60, // unrounded — pace bands stay exact
       elevationGainFeet: has(act.total_elevation_gain) ? act.total_elevation_gain * 3.28084 : undefined,
       sportType: act.type,
+      averageHeartRate: act.average_heartrate ?? undefined,
+      userMaxHeartRate: maxHr,
     }) ?? inferRunSubtype({
       durationMinutes,
       averageHeartRate: act.average_heartrate ?? undefined,
@@ -368,10 +437,18 @@ function activityToSession(
 
   const status: SessionStatus = 'Completed';
   const notes = act.name?.trim() ? `intervals.icu: ${act.name.trim()}` : 'Imported from intervals.icu';
+
+  // HR data (drives the v6 zone-continuous load + the session HR card).
+  const avgHr = has(act.average_heartrate) ? Math.round(act.average_heartrate) : undefined;
+  const maxHrAct = has(act.max_heartrate) ? Math.round(act.max_heartrate) : undefined;
+  const hrZoneTimes = Array.isArray(act.icu_hr_zone_times) && act.icu_hr_zone_times.some((t) => typeof t === 'number' && t > 0)
+    ? act.icu_hr_zone_times.map((t) => (typeof t === 'number' && t > 0 ? Math.round(t) : 0))
+    : undefined;
+
   const loadScore = calculateLoadScore(
     {
       type, subtype, durationMinutes, intensity, activeCalories,
-      hikingDifficulty, miles, elevationGainFeet,
+      hikingDifficulty, miles, elevationGainFeet, hrZoneTimes,
     },
     settings.bodyWeightKg,
   );
@@ -388,6 +465,9 @@ function activityToSession(
     activeCalories,
     elevationGainFeet,
     hikingDifficulty,
+    avgHr,
+    maxHr: maxHrAct,
+    hrZoneTimes,
     notes,
     loadScore,
     source: 'intervals.icu',

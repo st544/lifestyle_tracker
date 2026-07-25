@@ -5,6 +5,8 @@ import {
 } from 'recharts';
 import { useStore } from '../data/StoreContext';
 import { calculateWeeklyLoad } from '@app/load';
+import { calculateLoadForm } from '@app/load-form';
+import { calculateReadiness } from '@app/readiness';
 import { rollingHrvBaseline } from '@app/hrv';
 import { toDateString, weekRange, subDays } from '@app/dates';
 import { colors, zelda, typeColors } from '@app/theme';
@@ -16,11 +18,15 @@ interface WeeklyPoint {
   label: string;
   load: number;
   miles: number;
+  acute: number | null;    // EWMA weekly-equivalent, at week end
+  chronic: number | null;
+  readiness: number | null; // avg daily readiness across the week
 }
 interface DailyPoint {
   label: string;
   hrv: number | null;
   sleepHours: number | null;
+  steps: number | null;
 }
 
 const TOOLTIP_STYLE = { background: colors.surface, border: `1px solid ${colors.border}`, color: colors.text };
@@ -36,15 +42,30 @@ export function Trends() {
     const settings = store.settings;
     const now = new Date();
     const out: WeeklyPoint[] = [];
+    const logsByDate = new Map(store.dailyLogs.map((l) => [l.date, l]));
     for (let i = rangeWeeks - 1; i >= 0; i--) {
       const ref = subDays(now, i * 7);
-      const { startStr, endStr, start } = weekRange(ref, settings.weekStartsOn);
+      const { startStr, endStr, start, end } = weekRange(ref, settings.weekStartsOn);
       const weekSessions = store.sessions.filter((s) => s.date >= startStr && s.date <= endStr);
       const weekly = calculateWeeklyLoad(weekSessions, settings.defaultWeeklyTargetLoad, settings.bodyWeightKg);
+      // EWMA ACWR components as of this week's end (same math as the phone).
+      const lf = calculateLoadForm(store.sessions, store.dailyLogs, end);
+      // Weekly-average readiness across logged days.
+      const rScores: number[] = [];
+      for (let dayIdx = 0; dayIdx < 7; dayIdx++) {
+        const d = toDateString(subDays(end, 6 - dayIdx));
+        const log = logsByDate.get(d);
+        if (!log) continue;
+        if (!((log.hrv ?? 0) > 0 || (log.restingHr ?? 0) > 0 || (log.sleepHours ?? 0) > 0)) continue;
+        rScores.push(calculateReadiness(d, store.dailyLogs, store.sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn).score);
+      }
       out.push({
         label: `${start.getMonth() + 1}/${start.getDate()}`,
         load: weekly.completedLoad,
         miles: +(weekly.milesRun + weekly.milesHiked).toFixed(1),
+        acute: lf.acuteEwma > 0 ? lf.acuteEwma : null,
+        chronic: lf.chronicEwma > 0 ? lf.chronicEwma : null,
+        readiness: rScores.length > 0 ? Math.round(rScores.reduce((a, b) => a + b, 0) / rScores.length) : null,
       });
     }
     return out;
@@ -64,6 +85,7 @@ export function Trends() {
         label: `${d.getMonth() + 1}/${d.getDate()}`,
         hrv: log?.hrv ?? null,
         sleepHours: log?.sleepHours ?? null,
+        steps: log?.steps ?? null,
       });
     }
     return out;
@@ -100,6 +122,32 @@ export function Trends() {
         </ResponsiveContainer>
       </ChartCard>
 
+      <ChartCard title="Acute vs chronic load" subtitle="EWMA weekly rates — acute above chronic = building">
+        <ResponsiveContainer width="100%" height={220}>
+          <LineChart data={weeklyData}>
+            <CartesianGrid stroke={colors.border} vertical={false} />
+            <XAxis dataKey="label" stroke={colors.textFaint} tick={AXIS_TICK} />
+            <YAxis stroke={colors.textFaint} tick={AXIS_TICK} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            <Line type="monotone" dataKey="acute" name="Acute" stroke={zelda.rupeeBlue} dot={false} connectNulls={false} />
+            <Line type="monotone" dataKey="chronic" name="Chronic" stroke={zelda.rupeePurple} dot={false} connectNulls={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
+      <ChartCard title="Training readiness" subtitle="Avg daily readiness per week · 70+ = ready (dashed)">
+        <ResponsiveContainer width="100%" height={200}>
+          <LineChart data={weeklyData}>
+            <CartesianGrid stroke={colors.border} vertical={false} />
+            <XAxis dataKey="label" stroke={colors.textFaint} tick={AXIS_TICK} />
+            <YAxis domain={[0, 100]} stroke={colors.textFaint} tick={AXIS_TICK} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            <ReferenceLine y={70} stroke={colors.warn} strokeDasharray="6 4" />
+            <Line type="monotone" dataKey="readiness" name="Readiness" stroke={colors.primary} dot={false} connectNulls={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
       <ChartCard title="HRV" subtitle={hrvBaseline ? `Baseline ${Math.round(hrvBaseline)} ms` : 'No baseline yet'}>
         <ResponsiveContainer width="100%" height={200}>
           <LineChart data={dailyData}>
@@ -133,6 +181,18 @@ export function Trends() {
             <YAxis stroke={colors.textFaint} tick={AXIS_TICK} />
             <Tooltip contentStyle={TOOLTIP_STYLE} />
             <Bar dataKey="miles" fill={typeColors.Run} radius={[3, 3, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
+      <ChartCard title="Steps" subtitle="Daily step count (Garmin via intervals.icu)">
+        <ResponsiveContainer width="100%" height={200}>
+          <BarChart data={dailyData}>
+            <CartesianGrid stroke={colors.border} vertical={false} />
+            <XAxis dataKey="label" stroke={colors.textFaint} tick={AXIS_TICK_SM} interval="preserveStartEnd" />
+            <YAxis stroke={colors.textFaint} tick={AXIS_TICK} />
+            <Tooltip contentStyle={TOOLTIP_STYLE} />
+            <Bar dataKey="steps" fill={zelda.skyTeal} radius={[3, 3, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </ChartCard>

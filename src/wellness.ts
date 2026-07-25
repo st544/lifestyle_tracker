@@ -1,7 +1,7 @@
 import { DailyLog, Session } from './types';
 import { calculateLoadForm } from './load-form';
 import { parseDateString } from './dates';
-import { rollingHrvBaseline } from './hrv';
+import { hrvLnStats, hrvZ, rollingHrvBaseline, zToScore } from './hrv';
 
 /**
  * Composite wellness score (0-100) blending HRV, sleep, and training-load balance.
@@ -56,7 +56,15 @@ function sleepQualityScore(quality?: number): number | null {
   return Math.min(100, Math.max(0, quality));
 }
 
-/** Combined sleep score: 60% hours, 40% quality (use whichever is present). */
+/**
+ * Combined sleep score: 60% hours, 40% quality (use whichever is present).
+ * Exported — the Health Snapshot's body-battery model (src/health.ts) uses
+ * the same curve for its morning-charge sleep component.
+ */
+export function sleepComponentScore(hours?: number, quality?: number): number | null {
+  return sleepScore(hours, quality);
+}
+
 function sleepScore(hours?: number, quality?: number): number | null {
   const h = sleepHoursScore(hours);
   const q = sleepQualityScore(quality);
@@ -67,14 +75,21 @@ function sleepScore(hours?: number, quality?: number): number | null {
 }
 
 /**
- * HRV relative to user's rolling 14-day baseline.
- *   100 = at or above baseline
- *    50 = 25% below baseline
- *     0 = 50%+ below baseline
- * Without a baseline (first few logs) we treat raw HRV as a coarse fitness band.
+ * HRV rating. Preferred path: today's reading as a z-score against the
+ * user's OWN 30-day ln(rMSSD) mean ± SD (see hrv.ts — the Whoop/Garmin
+ * methodology; a dip is judged against personal variability, not a fixed
+ * percentage). Fallback chain when < 5 readings exist: 14-day-mean ratio →
+ * coarse raw mapping.
  */
-function hrvScore(hrv: number | undefined, baseline: number | undefined): number | null {
+function hrvScore(
+  hrv: number | undefined,
+  baseline: number | undefined,
+  lnStats: ReturnType<typeof hrvLnStats>,
+): number | null {
   if (hrv == null || hrv <= 0) return null;
+  if (lnStats) {
+    return zToScore(hrvZ(hrv, lnStats));
+  }
   if (baseline && baseline > 0) {
     const ratio = hrv / baseline;
     // Map ratio 0.5 → 0, 1.0 → 100, ≥ 1.1 → 110-capped-to-100 (no extra credit)
@@ -99,7 +114,7 @@ function hrvScore(hrv: number | undefined, baseline: number | undefined): number
  *   ratio  1.5 – 2.0    Overreaching → 80 … 40
  *   ratio  > 2.0        Spike        → ≤ 40 (floored at 10)
  */
-function loadBalanceFromAcwr(ratio: number, hasBaseline: boolean): number | null {
+export function loadBalanceFromAcwr(ratio: number, hasBaseline: boolean): number | null {
   if (!hasBaseline || ratio <= 0) return null;
   if (ratio >= 0.8 && ratio <= 1.3) return 100;
   if (ratio < 0.8)  return Math.round(75 + (ratio / 0.8) * 25);
@@ -121,7 +136,8 @@ export function calculateWellness(
   weekStartsOn: 'monday' | 'sunday' = 'sunday'
 ): WellnessBreakdown {
   const baseline = rollingHrvBaseline(allDailyLogs, date);
-  const h = hrvScore(daily?.hrv, baseline);
+  const lnStats = hrvLnStats(allDailyLogs, date);
+  const h = hrvScore(daily?.hrv, baseline, lnStats);
   const s = sleepScore(daily?.sleepHours, daily?.sleepQuality);
 
   // Load balance from the ACWR as of `date` (acute 7d : chronic 28d), the same
@@ -142,7 +158,7 @@ export function calculateWellness(
   };
 
   if (h == null && s == null) {
-    return { score: null, hrv: h, sleep: s, load: l, hrvBaseline: baseline, ...raw };
+    return { score: null, hrv: h, sleep: s, load: l, hrvBaseline: lnStats?.displayMean ?? baseline, ...raw };
   }
 
   // Weighted average with renormalization for missing components
@@ -160,7 +176,7 @@ export function calculateWellness(
   }
   const score = weightSum > 0 ? Math.round(scoreSum / weightSum) : null;
 
-  return { score, hrv: h, sleep: s, load: l, hrvBaseline: baseline, ...raw };
+  return { score, hrv: h, sleep: s, load: l, hrvBaseline: lnStats?.displayMean ?? baseline, ...raw };
 }
 
 /** Color band for a wellness score — neon palette (also used for calendar tint). */

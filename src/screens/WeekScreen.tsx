@@ -11,7 +11,7 @@ import {
   getSessions, getSettings, getWeeklyChecklist, setMealPrepDone, getDailyLogs, saveSettings,
 } from '../storage';
 import { toast } from '../toast';
-import { calculateWeeklyLoad, getLoadZone } from '../load';
+import { calculateWeeklyLoad, getLoadZone, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
 import { weekRange, isInRange } from '../dates';
 import { Section, Card } from '../components/Section';
@@ -146,7 +146,7 @@ export default function WeekScreen() {
     [sessions, dailyLogs],
   );
 
-  const completed = weekSessions.filter((s) => s.status === 'Completed' || s.status === 'Partial');
+  const completed = weekSessions.filter(isCompletedSession);
   const planned = weekSessions.filter((s) => s.status === 'Planned');
 
   const weekLabel = isCurrentWeek
@@ -253,8 +253,13 @@ export default function WeekScreen() {
         </Text>
       </Card>
 
-      {/* ACWR / Load form — as-of the displayed week's end */}
-      <AcwrCard loadForm={loadForm} title={`Load form (ACWR) — ${weekLabel.toLowerCase()}`} />
+      {/* ACWR / Load form — as-of the displayed week's end, with the adaptive
+          optimal band plotted against the DISPLAYED week's completed load */}
+      <AcwrCard
+        loadForm={loadForm}
+        title={`Load form (ACWR) — ${weekLabel.toLowerCase()}`}
+        weekLoad={weekly.completedLoad}
+      />
 
       {/* ACWR / Load form — always the rolling last-7-days reading through today */}
       <AcwrCard loadForm={loadFormToday} title="Load form (ACWR) — last 7 days" />

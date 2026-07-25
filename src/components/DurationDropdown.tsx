@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, fontSize, radius } from '../theme';
+import { pad2 } from '../dates';
 import * as haptics from '../haptics';
 
 interface Props {
@@ -75,7 +76,7 @@ export function DurationDropdown({
       />
       <SelectBox
         label="Minutes"
-        value={String(minutes).padStart(2, '0')}
+        value={pad2(minutes)}
         unit="m"
         onPress={() => openSheet('minutes')}
       />
@@ -113,7 +114,7 @@ export function DurationDropdown({
                     ]}
                   >
                     <Text style={[styles.optionText, active && { color, fontWeight: '800' }]}>
-                      {isHours ? `${opt} h` : `${String(opt).padStart(2, '0')} min`}
+                      {isHours ? `${opt} h` : `${pad2(opt)} min`}
                     </Text>
                     {active && <Ionicons name="checkmark" size={18} color={color} />}
                   </Pressable>

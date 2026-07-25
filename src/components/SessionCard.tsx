@@ -6,7 +6,7 @@ import Animated, {
 import { Ionicons } from '@expo/vector-icons';
 import { Session } from '../types';
 import { colors, radius, fontSize, spacing, typeColors, typeIcons } from '../theme';
-import { formatTime } from '../dates';
+import { formatTime, formatDurationCompact } from '../dates';
 import { calculateLoadScore } from '../load';
 import * as haptics from '../haptics';
 
@@ -14,11 +14,14 @@ interface Props {
   session: Session;
   onPress?: () => void;
   compact?: boolean;
+  /** Body weight for the load fallback — without it a MET-estimated session
+   *  would display a different number here than the one storage computed. */
+  bodyWeightKg?: number;
 }
 
-export function SessionCard({ session, onPress, compact }: Props) {
+export function SessionCard({ session, onPress, compact, bodyWeightKg }: Props) {
   const color = typeColors[session.type];
-  const score = session.loadScore ?? calculateLoadScore(session);
+  const score = session.loadScore ?? calculateLoadScore(session, bodyWeightKg);
   const status = session.status;
 
   const statusColor =
@@ -68,7 +71,7 @@ export function SessionCard({ session, onPress, compact }: Props) {
           {session.startTime ? (
             <Text style={styles.meta}>{formatTime(session.startTime)}</Text>
           ) : null}
-          <Text style={styles.meta}>{session.durationMinutes} min</Text>
+          <Text style={styles.meta}>{formatDurationCompact(session.durationMinutes)}</Text>
           {(session.type === 'Run' || session.type === 'Hiking') && typeof session.miles === 'number' ? (
             <Text style={styles.meta}>{session.miles.toFixed(1)} mi</Text>
           ) : null}
@@ -77,6 +80,15 @@ export function SessionCard({ session, onPress, compact }: Props) {
           ) : null}
           {typeof session.activeCalories === 'number' && session.activeCalories > 0 ? (
             <Text style={styles.meta}>{Math.round(session.activeCalories)} cal</Text>
+          ) : null}
+          {typeof session.avgHr === 'number' && session.avgHr > 0 ? (
+            // Solid vector glyph, not the ♥ text character — the latter renders
+            // as a color emoji on Android and looked out of place next to the
+            // rest of the meta row.
+            <View style={styles.hrMeta}>
+              <Ionicons name="heart" size={12} color="#EF4444" />
+              <Text style={styles.meta}>{session.avgHr}</Text>
+            </View>
           ) : null}
           {session.intensity !== undefined && session.intensity > 0
             && session.type !== 'Run' && session.type !== 'Hiking' ? (
@@ -165,6 +177,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: '500',
   },
+  hrMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   metaDim: {
     color: colors.textDim,
     fontSize: fontSize.sm,

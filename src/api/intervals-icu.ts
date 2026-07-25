@@ -75,6 +75,16 @@ export interface IcuWellness {
   sleepSecs?: number | null;
   sleepScore?: number | null; // 0-100 (Garmin sleep score)
   weight?: number | null;
+  vo2max?: number | null;    // ml/kg/min (Garmin estimate)
+  spO2?: number | null;      // % (pulse ox daily value)
+  steps?: number | null;     // daily step count
+  /**
+   * Garmin's morning Body Battery (0-100). Field name written from the API
+   * docs, NOT a live payload — like vo2max/spO2/steps before it, a mismatch
+   * shows up as "never populates" rather than a crash. When absent the app
+   * falls back to its own model in `health.ts`.
+   */
+  bodyBattery?: number | null;
 }
 
 /** Basic-auth header value for the fixed "API_KEY:<key>" convention. */

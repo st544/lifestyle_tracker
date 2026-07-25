@@ -12,6 +12,7 @@ const repoRoot = path.resolve(__dirname, '..');
 const PURE = [
   'types', 'dates', 'load', 'load-form', 'hrv', 'wellness',
   'readiness', 'rpe', 'csv', 'theme', 'messages', 'merge', 'defaults',
+  'health', 'num', 'training-plan',
 ];
 const BANNED = /from\s+['"](react-native|expo|@expo|react)\b|require\(['"](react-native|expo)/;
 

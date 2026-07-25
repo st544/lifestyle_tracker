@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, Pressable, Modal, ScrollView, StyleSheet,
-  ActivityIndicator, Keyboard,
+  ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, fontSize, radius } from '../theme';
 import { FoodMacros } from '../types';
-import { searchFoods, scaleMacros, UsdaFood, MissingUsdaKeyError } from '../api/usda';
+import {
+  searchFoods, scaleMacros, householdPortions, UsdaFood, MissingUsdaKeyError,
+} from '../api/usda';
+import { FoodAmountPicker } from './FoodAmountPicker';
 import * as haptics from '../haptics';
 import { toast } from '../toast';
 
@@ -16,6 +19,8 @@ export interface PickedFood {
   grams: number;
   servingDescription: string;
   macros: FoodMacros;
+  /** Kept on the entry so the amount can be re-scaled when edited later. */
+  per100: FoodMacros;
 }
 
 interface Props {
@@ -29,23 +34,23 @@ interface Props {
   onMissingKey?: () => void;
 }
 
-const GRAM_PRESETS = [50, 100, 150, 200];
-
 /**
  * USDA food search + amount picker, presented as a modal sheet. Two steps:
  *   1. Search → tap a result.
- *   2. Set grams → confirm. Calories/macros scale live from the per-100g values.
+ *   2. Choose a real-world portion ("2 eggs") → confirm. Calories/macros scale
+ *      live from the per-100g values.
  */
 export function FoodSearchModal({ visible, apiKey, onClose, onPick, title = 'Add food', onMissingKey }: Props) {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<UsdaFood[]>([]);
   const [selected, setSelected] = useState<UsdaFood | null>(null);
-  const [grams, setGrams] = useState('100');
+  const [amount, setAmount] = useState<{ grams: number; description: string }>({ grams: 100, description: '100 g' });
   const [searched, setSearched] = useState(false);
 
   const reset = () => {
-    setQuery(''); setResults([]); setSelected(null); setGrams('100'); setSearched(false);
+    setQuery(''); setResults([]); setSelected(null); setSearched(false);
+    setAmount({ grams: 100, description: '100 g' });
   };
   const close = () => { reset(); onClose(); };
 
@@ -74,10 +79,7 @@ export function FoodSearchModal({ visible, apiKey, onClose, onPick, title = 'Add
     }
   };
 
-  const gramsNum = (() => {
-    const n = parseFloat(grams);
-    return isNaN(n) || n <= 0 ? 0 : n;
-  })();
+  const gramsNum = amount.grams;
   const scaled = selected ? scaleMacros(selected.per100, gramsNum) : null;
 
   const confirm = () => {
@@ -87,15 +89,23 @@ export function FoodSearchModal({ visible, apiKey, onClose, onPick, title = 'Add
       name: selected.description,
       fdcId: selected.fdcId,
       grams: gramsNum,
-      servingDescription: `${gramsNum} g`,
+      servingDescription: amount.description,
       macros: scaled,
+      per100: selected.per100,
     });
     close();
   };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
-      <View style={styles.backdrop}>
+      {/* Centred rather than bottom-anchored, and lifted by the keyboard:
+          docked to the bottom, the search field and the amount inputs sat
+          directly under the on-screen keyboard and you couldn't see what you
+          were typing. */}
+      <KeyboardAvoidingView
+        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.title}>{selected ? 'Amount' : title}</Text>
@@ -153,43 +163,11 @@ export function FoodSearchModal({ visible, apiKey, onClose, onPick, title = 'Add
               <Text style={styles.selName}>{selected.description}</Text>
               {selected.brandName ? <Text style={styles.resultBrand}>{selected.brandName}</Text> : null}
 
-              <Text style={styles.label}>Amount · grams</Text>
-              <TextInput
-                style={styles.gramsInput}
-                value={grams}
-                onChangeText={setGrams}
-                keyboardType="decimal-pad"
-                placeholder="100"
-                placeholderTextColor={colors.textFaint}
+              <FoodAmountPicker
+                portions={householdPortions(selected)}
+                per100={selected.per100}
+                onChange={(grams, description) => setAmount({ grams, description })}
               />
-              <View style={styles.presetRow}>
-                {GRAM_PRESETS.map((g) => (
-                  <Pressable key={g} style={styles.preset} onPress={() => { haptics.tick(); setGrams(String(g)); }}>
-                    <Text style={styles.presetText}>{g}g</Text>
-                  </Pressable>
-                ))}
-                {selected.servingSize ? (
-                  <Pressable
-                    style={styles.preset}
-                    onPress={() => { haptics.tick(); setGrams(String(Math.round(selected.servingSize!))); }}
-                  >
-                    <Text style={styles.presetText}>
-                      1 serv ({Math.round(selected.servingSize)}{selected.servingSizeUnit ?? 'g'})
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {scaled && (
-                <View style={styles.macroCard}>
-                  <Text style={styles.macroKcal}>{scaled.calories} <Text style={styles.macroKcalUnit}>kcal</Text></Text>
-                  <View style={styles.macroRow}>
-                    <Macro label="Protein" value={scaled.proteinG} />
-                    <Macro label="Carbs" value={scaled.carbsG} />
-                    <Macro label="Fat" value={scaled.fatG} />
-                  </View>
-                </View>
-              )}
 
               <Pressable
                 style={[styles.confirmBtn, gramsNum <= 0 && { opacity: 0.5 }]}
@@ -202,28 +180,22 @@ export function FoodSearchModal({ visible, apiKey, onClose, onPick, title = 'Add
             </ScrollView>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
-function Macro({ label, value }: { label: string; value?: number }) {
-  return (
-    <View style={styles.macro}>
-      <Text style={styles.macroVal}>{value != null ? `${value}g` : '—'}</Text>
-      <Text style={styles.macroLabel}>{label}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: '#000000AA', justifyContent: 'flex-end' },
+  backdrop: {
+    flex: 1, backgroundColor: '#000000AA',
+    justifyContent: 'center', padding: spacing.md,
+  },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl,
+    borderRadius: radius.xl,
     borderWidth: 1, borderColor: colors.border,
-    paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xl,
-    maxHeight: '85%',
+    paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.lg,
+    maxHeight: '90%',
   },
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -254,34 +226,6 @@ const styles = StyleSheet.create({
   empty: { color: colors.textDim, fontSize: fontSize.sm, textAlign: 'center', paddingVertical: spacing.lg },
 
   selName: { color: colors.text, fontSize: fontSize.lg, fontWeight: '700' },
-  label: {
-    color: colors.textDim, fontSize: fontSize.sm, fontWeight: '700',
-    marginTop: spacing.lg, marginBottom: spacing.xs, textTransform: 'uppercase', letterSpacing: 0.5,
-  },
-  gramsInput: {
-    backgroundColor: colors.surfaceAlt, color: colors.text,
-    paddingHorizontal: spacing.md, paddingVertical: 12,
-    borderRadius: radius.md, borderWidth: 1, borderColor: colors.border,
-    fontSize: fontSize.lg, fontWeight: '800',
-  },
-  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
-  preset: {
-    backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border,
-    paddingHorizontal: spacing.md, paddingVertical: 8, borderRadius: radius.pill,
-  },
-  presetText: { color: colors.text, fontWeight: '700', fontSize: fontSize.sm },
-
-  macroCard: {
-    backgroundColor: colors.surfaceAlt, borderRadius: radius.lg,
-    borderWidth: 1, borderColor: colors.border,
-    padding: spacing.md, marginTop: spacing.lg, alignItems: 'center',
-  },
-  macroKcal: { color: colors.text, fontSize: fontSize.xxl, fontWeight: '900' },
-  macroKcalUnit: { color: colors.textDim, fontSize: fontSize.md, fontWeight: '700' },
-  macroRow: { flexDirection: 'row', gap: spacing.xl, marginTop: spacing.sm },
-  macro: { alignItems: 'center' },
-  macroVal: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },
-  macroLabel: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2 },
 
   confirmBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,

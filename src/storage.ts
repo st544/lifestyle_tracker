@@ -453,6 +453,26 @@ export async function addFoodEntry(
   return entry;
 }
 
+/**
+ * Patch a logged food entry in place — used when the user taps an entry to
+ * correct the amount they ate. The caller supplies already-scaled macros
+ * (Nutrition rescales from the entry's stored `per100`).
+ */
+export async function updateFoodEntry(
+  id: string,
+  patch: Partial<Omit<FoodEntry, 'id' | 'createdAt'>>,
+): Promise<FoodEntry | null> {
+  const all = await getFoodEntries();
+  let updated: FoodEntry | null = null;
+  const next = all.map((e) => {
+    if (e.id !== id) return e;
+    updated = { ...e, ...patch, id: e.id, createdAt: e.createdAt };
+    return updated;
+  });
+  if (updated) await saveFoodEntries(next);
+  return updated;
+}
+
 export async function deleteFoodEntry(id: string): Promise<void> {
   const all = await getFoodEntries();
   await saveFoodEntries(all.filter((e) => e.id !== id));
@@ -656,9 +676,18 @@ export async function migrateSleepQualityIfNeeded(): Promise<void> {
  * effect on climbing load, unlike every other RPE-aware activity);
  * v5 = Run and BJJ now fold HR-derived RPE/intensity into their multiplier
  * (previously effort was invisible whenever calories were present, so a
- * zone-5 interval run scored like an easy jog).
+ * zone-5 interval run scored like an easy jog);
+ * v6 = imported Run/BJJ with time-in-zone data use the CONTINUOUS
+ * zone-intensity factor (Edwards-TRIMP-style, full zone resolution) with a
+ * very-low-weight RPE nudge; manual entries keep the v5 RPE-weighted path;
+ * v7 = the zone-intensity factor is re-centred PER ACTIVITY (a normal BJJ
+ * class, which is mostly Z1-Z2 drilling, now reads neutral instead of "easy"),
+ * RPE's influence on imported sessions drops to ±2% except at the 1/10
+ * extremes, imported runs drop the pace-derived subtype multiplier (HR already
+ * measures that intensity) and keep only terrain premiums, and Sauna/Cold
+ * Plunge load rises to match their real HR response.
  */
-export const CURRENT_LOAD_MODEL_VERSION = 5;
+export const CURRENT_LOAD_MODEL_VERSION = 7;
 
 /**
  * Recompute every session's `loadScore` under the current load model whenever

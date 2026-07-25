@@ -149,18 +149,38 @@ export function TrainingReadinessCard({
             input is missing, it drops out and the others renormalize to fill 100%.
           </Text>
         </InfoSection>
-        <InfoSection heading={isRhr ? 'Rest HR Rating' : 'HRV Rating'}>
-          {isRhr
-            ? 'Resting heart rate vs your 14-day baseline, plus a 3-day trend. Lower than baseline = better recovery. HRV is preferred when available — resting HR is the fallback.'
-            : 'Last night’s HRV vs your 14-day baseline, plus a 3-day trend kicker. At baseline ≈ 85; 15% above baseline caps at 100. A rising 3-day trend adds a few points.'}
+        <InfoSection heading="How recovery is scored">
+          <Text style={infoStyles.body}>
+            {isRhr
+              ? 'Your resting HR is compared to your own last 30 days (mean ± standard deviation). '
+              : 'Your HRV is compared to your own last 30 days (log-transformed mean ± standard deviation). '}
+            Today's reading becomes a <Text style={infoStyles.bold}>z-score</Text> — how unusual it is
+            FOR YOU, given your normal day-to-day variability — then maps to 0–100 (at your average ≈
+            88; 1 SD below ≈ 62; 2 SD below ≈ 30). A fixed "-5% = bad" rule would misread naturally
+            noisy or naturally steady baselines; a personal z-score doesn't.
+            {readiness.recoveryZ != null
+              ? `\n\nToday: z = ${readiness.recoveryZ >= 0 ? '+' : ''}${readiness.recoveryZ.toFixed(2)}.`
+              : ''}
+            {readiness.rhrModifier != null && readiness.rhrModifier > 0
+              ? ` Resting HR is unusually elevated → −${readiness.rhrModifier} pts (independent strain evidence even when HRV looks fine).`
+              : ''}
+            {'\n'}With fewer than 5 readings in 30 days it falls back to a simple baseline comparison.
+          </Text>
         </InfoSection>
         <InfoSection heading="Sleep Rating">
           Average of the last 3 nights. 7–9.5h scores 100; shorter or much longer drops it.
           Blended 60/40 with your sleep-quality score when available.
         </InfoSection>
         <InfoSection heading="Load Rating">
-          This week’s projected training load vs your target. 60–90% is the sweet spot
-          (100); overreaching above ~110% is penalized, and very light weeks dip slightly.
+          <Text style={infoStyles.body}>
+            Your <Text style={infoStyles.bold}>EWMA ACWR</Text> (acute:chronic workload ratio, completed
+            sessions only — planning a hard week doesn't lower today). 0.8–1.3 is the productive sweet
+            spot (100); overreaching and spikes are penalized progressively.
+            {readiness.loadAcwr != null ? ` Today's ratio: ${readiness.loadAcwr.toFixed(2)}.` : ''}
+            {readiness.yesterdayKicker != null && readiness.yesterdayKicker > 0
+              ? ` Yesterday was an unusually big day → −${readiness.yesterdayKicker} pts this morning (hard days cost readiness before HRV/sleep even react).`
+              : ''}
+          </Text>
         </InfoSection>
       </InfoModal>
     </Wrapper>

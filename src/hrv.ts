@@ -32,3 +32,111 @@ function rollingBaseline(
   const sum = inWindow.reduce((a, b) => a + b, 0);
   return sum / inWindow.length;
 }
+
+// --- Statistical baselines (mean ± SD → z-scores) ---------------------------
+//
+// The way Whoop / Garmin / HRV4Training actually judge a reading: against
+// YOUR OWN normal range, not fixed percentage thresholds. HRV works in
+// ln(rMSSD) space (rMSSD is log-normal-ish); resting HR stays linear. A
+// deviation is expressed as a z-score — "how unusual is today FOR ME" — so a
+// naturally noisy HRV doesn't whipsaw the score and a naturally steady one
+// still registers real fatigue.
+
+export interface BiometricStats {
+  /** Mean of the window (ln-space for HRV, bpm for RHR). */
+  mean: number;
+  /** Standard deviation (floored — see below — so tiny wobbles never cliff). */
+  sd: number;
+  /** Number of readings in the window. */
+  n: number;
+  /** Mean expressed back in natural units (ms for HRV; equals `mean` for RHR). */
+  displayMean: number;
+}
+
+const MIN_READINGS = 5;
+const HRV_SD_FLOOR = 0.03;  // ln-space
+const RHR_SD_FLOOR = 1.0;   // bpm
+
+/**
+ * Baseline window, in days.
+ *
+ * This was 30 days, which is too short: a genuine multi-week suppression drags
+ * the baseline down with it, so the score recovers while HRV is still low.
+ * Measured against this user's real Garmin export — a July dip where the 7-day
+ * average fell from 76 to 60 ms — the 30-day mean slid 68.2 → 63.8 ms over the
+ * same stretch, and a 56 ms reading that scored 51 early in the dip scored 60
+ * a few days later purely because the baseline had moved to meet it. Garmin
+ * anchors its own HRV status on ~90 days for exactly this reason.
+ *
+ * 60 days is the compromise: long enough that a bad fortnight can't redefine
+ * normal, short enough to still track real fitness changes over a season.
+ * Windows fall back to whatever history exists (≥ MIN_READINGS), so a new user
+ * is unaffected.
+ */
+export const BASELINE_WINDOW_DAYS = 60;
+
+/** ln(rMSSD) mean ± SD over the trailing `days` window (excludes `today`). */
+export function hrvLnStats(
+  logs: DailyLog[], today: string, days = BASELINE_WINDOW_DAYS,
+): BiometricStats | undefined {
+  return windowStats(logs, today, days, (l) => l.hrv, (v) => Math.log(v), HRV_SD_FLOOR, true);
+}
+
+/** Resting-HR (bpm) mean ± SD over the trailing `days` window (excludes `today`). */
+export function rhrStats(
+  logs: DailyLog[], today: string, days = BASELINE_WINDOW_DAYS,
+): BiometricStats | undefined {
+  return windowStats(logs, today, days, (l) => l.restingHr, (v) => v, RHR_SD_FLOOR, false);
+}
+
+/** z-score of today's HRV reading (ms) against ln-space stats. */
+export function hrvZ(value: number, stats: BiometricStats): number {
+  return (Math.log(value) - stats.mean) / stats.sd;
+}
+
+/** z-score of today's resting HR (bpm). POSITIVE = elevated = worse. */
+export function rhrZ(value: number, stats: BiometricStats): number {
+  return (value - stats.mean) / stats.sd;
+}
+
+/**
+ * Shared z → 0-100 recovery curve (piecewise-linear through anchor points,
+ * clamped). z ≥ +1 is fully recovered; −1 SD is a clear dip; −2 SD is a red
+ * flag. For RHR, pass the NEGATED z (elevated RHR = negative recovery).
+ *   z:  ≥+1 → 100 · 0 → 88 · −1 → 62 · −2 → 30 · ≤−3 → 8
+ */
+export function zToScore(z: number): number {
+  const pts: Array<[number, number]> = [[-3, 8], [-2, 30], [-1, 62], [0, 88], [1, 100]];
+  if (z <= pts[0][0]) return pts[0][1];
+  if (z >= pts[pts.length - 1][0]) return pts[pts.length - 1][1];
+  for (let i = 1; i < pts.length; i++) {
+    if (z <= pts[i][0]) {
+      const [z0, s0] = pts[i - 1];
+      const [z1, s1] = pts[i];
+      return Math.round(s0 + ((z - z0) / (z1 - z0)) * (s1 - s0));
+    }
+  }
+  return 88;
+}
+
+function windowStats(
+  logs: DailyLog[],
+  today: string,
+  days: number,
+  pick: (l: DailyLog) => number | undefined,
+  transform: (v: number) => number,
+  sdFloor: number,
+  expDisplay: boolean,
+): BiometricStats | undefined {
+  const cutoff = toDateString(subDays(parseDateString(today), days));
+  const vals = logs
+    .filter((l) => l.date < today && l.date >= cutoff)
+    .map(pick)
+    .filter((v): v is number => typeof v === 'number' && v > 0)
+    .map(transform);
+  if (vals.length < MIN_READINGS) return undefined;
+  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  const variance = vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length;
+  const sd = Math.max(sdFloor, Math.sqrt(variance));
+  return { mean, sd, n: vals.length, displayMean: expDisplay ? Math.exp(mean) : mean };
+}

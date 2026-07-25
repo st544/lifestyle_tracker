@@ -1,4 +1,6 @@
 import { Session, SessionType, HikingDifficulty } from './types';
+import { clamp } from './num';
+import { normalizeZoneTimes } from './rpe';
 
 export interface LoadZone {
   key: 'light' | 'moderate' | 'productive' | 'high' | 'overreaching';
@@ -38,6 +40,120 @@ export interface LoadInput {
   // Distance in miles (Run + Hiking). Used by the hiking elevation bonus; NOT
   // added to load directly for either activity.
   miles?: number;
+  // Seconds per HR zone (imported activities). When present for Run/BJJ the
+  // v6 zone-continuous intensity factor replaces the discrete RPE adjustment.
+  hrZoneTimes?: number[];
+}
+
+/**
+ * Raw time-weighted zone intensity from time-in-HR-zone data: the average of
+ * per-zone weights weighted by seconds spent there. Zone weights spread
+ * linearly 0.55 (Z1) → 1.75 (Zn) for any zone count ≥ 2.
+ *
+ * This is the RAW signal — it is NOT the multiplier applied to load. Different
+ * activities sit at different natural points on this scale (a BJJ class is
+ * mostly drilling in Z1-Z2; a run lives in Z2-Z3), so `hrIntensityMultiplier`
+ * re-centers it per activity before it touches the load score.
+ *
+ * Returns undefined (callers fall back to the RPE path) when there's no usable
+ * zone data.
+ */
+export function zoneIntensityFactor(zoneTimesSec?: number[]): number | undefined {
+  const zones = normalizeZoneTimes(zoneTimesSec);
+  if (!zones) return undefined;
+  const { seconds, total } = zones;
+  const n = seconds.length;
+  let weighted = 0;
+  for (let i = 0; i < n; i++) {
+    const w = 0.55 + (1.75 - 0.55) * (i / (n - 1));
+    weighted += seconds[i] * w;
+  }
+  return clamp(weighted / total, 0.55, 1.75);
+}
+
+/**
+ * The zone-intensity value a TYPICAL session of this activity produces — the
+ * point where the HR multiplier reads exactly ×1.00 and load equals the plain
+ * calorie × subtype-multiplier baseline.
+ *
+ * These are activity-specific on purpose. A normal BJJ class is mostly
+ * drilling, instruction, and standing around (Z1-Z2) with hard bursts during
+ * rolls, so its neutral point is much lower than a run's, where steady Z2-Z3 is
+ * the whole session. Judging BJJ against a running-shaped reference is what
+ * made an ordinary class look "easy" and pulled its load down.
+ */
+const ZONE_REFERENCE: Partial<Record<SessionType, number>> = {
+  BJJ: 0.85,
+  Run: 0.95,
+};
+
+/** Bounds on how far HR alone can move a session's load. */
+const HR_MULT_MIN = 0.80;
+const HR_MULT_MAX = 1.30;
+
+/**
+ * How time-in-HR-zone data adjusts an imported session's load, as a plain
+ * multiplier centred on 1.00.
+ *
+ *   multiplier = 1 + (rawZoneIntensity − activityReference)
+ *
+ * A typical session reads ×1.00 (load unchanged from the calorie baseline); a
+ * genuinely hard one with real Z4/Z5 time reads up to ×1.30; an easy technique
+ * night down to ×0.80. This is deliberately the DOMINANT effort signal for
+ * imported sessions — RPE only nudges it (see `importedRpeNudge`), because RPE
+ * is itself derived from this same HR data at import time.
+ *
+ * Returns undefined when there's no usable zone data, so callers fall back to
+ * the RPE-weighted manual path.
+ */
+export function hrIntensityMultiplier(
+  type: SessionType,
+  zoneTimesSec?: number[],
+): number | undefined {
+  const raw = zoneIntensityFactor(zoneTimesSec);
+  return raw == null ? undefined : hrMultiplierFromRaw(type, raw);
+}
+
+/** The re-centring step alone, for callers that already have the raw factor. */
+function hrMultiplierFromRaw(type: SessionType, raw: number): number {
+  return clamp(1 + (raw - (ZONE_REFERENCE[type] ?? 1.0)), HR_MULT_MIN, HR_MULT_MAX);
+}
+
+/**
+ * RPE's contribution to an IMPORTED session's load — deliberately almost
+ * nothing. For imports the HR zone distribution is the real effort measurement
+ * and RPE is just a derived label, so letting RPE swing the score double-counts
+ * the same signal (and made a routine BJJ class jump ~14% between RPE 7 and 8).
+ *
+ * Only the extremes carry weight: 10 = "this genuinely wrecked me", 1/0 = "this
+ * was nothing", both of which are judgements HR can miss. Everything in between
+ * moves load by at most ±2%.
+ *
+ * `undefined` (no RPE recorded at all) is neutral — distinct from an explicit 0.
+ */
+function importedRpeNudge(rpe: number | undefined): number {
+  if (rpe == null) return 1;
+  const r = Math.round(rpe);
+  if (r >= 10) return 1.08;
+  if (r <= 1) return 0.92;
+  return 1 + (r - 5) * 0.005;
+}
+
+/**
+ * Run subtypes describing TERRAIN rather than pace. Hills and descents cost
+ * structurally more than heart rate alone shows, so they keep their premium on
+ * imported runs; the pace-derived subtypes (easy/tempo/intervals/race) do not,
+ * because HR already measures that intensity directly.
+ */
+const RUN_TERRAIN_SUBTYPES = new Set(['Trail run', 'Hilly run', 'Downhill-heavy run']);
+
+/**
+ * Run subtype multiplier for IMPORTED runs — the terrain premium only.
+ * Deliberately reads its values from `runMultiplier` rather than repeating
+ * them, so a new terrain subtype is defined in exactly one place.
+ */
+function runTerrainMultiplier(subtype?: string): number {
+  return subtype && RUN_TERRAIN_SUBTYPES.has(subtype) ? runMultiplier(subtype) : 1.00;
 }
 
 // --- Per-activity tables ---------------------------------------------------
@@ -223,21 +339,26 @@ export function classifyHikingDifficulty(
   return 'Easy / flat';
 }
 
-/** [MET, stressMultiplier] for the low-load recovery types. */
+/**
+ * [MET, stressMultiplier] for the low-load recovery types.
+ *
+ * Sauna was previously modelled as near-rest (MET 1.5 × 0.50), which badly
+ * undersold it: a real sauna session drives heart rate to 100-130 bpm and holds
+ * it there — cardiovascular strain in the same band as easy Zone-1/2 work, plus
+ * genuine heat-stress cost. MET 3.0 reflects that measured HR response. The
+ * cold plunge stays small because it's genuinely brief, but it isn't free
+ * either.
+ */
 function recoveryMetAndMultiplier(type: SessionType): [number, number] {
   switch (type) {
     case 'Mobility / Recovery':     return [2.5, 1.00];
-    case 'Sauna':                   return [1.5, 0.50];
-    case 'Cold Plunge':             return [1.2, 0.30];
-    case 'Sauna + Cold Plunge':     return [1.5, 0.50];
+    case 'Sauna':                   return [3.0, 0.85];
+    case 'Cold Plunge':             return [2.0, 0.80];
+    case 'Sauna + Cold Plunge':     return [3.0, 0.90];
     default:                        return [1.0, 0.00];
   }
 }
 
-
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
-}
 
 // --- Core calculator -------------------------------------------------------
 
@@ -255,9 +376,14 @@ export function calculateLoadScore(
   switch (s.type) {
     case 'BJJ': {
       const baseMult = bjjMultiplier(s.subtype);
+      const hrMult = hrIntensityMultiplier('BJJ', s.hrZoneTimes);
+      if (cals != null && hrMult != null) {
+        // v7 imported path: HR zone distribution is the effort signal; RPE is
+        // a near-neutral nudge on top of it.
+        return Math.round(cals * baseMult * hrMult * importedRpeNudge(s.intensity));
+      }
       if (cals != null) {
-        // Calories capture volume but not effort — fold RPE/HR intensity into
-        // the multiplier (v5) so a hard round scores above a technical one.
+        // Manual path: no HR to read, so RPE carries effort at full weight.
         const finalMult = clamp(baseMult + intensityLoadAdjustment(rpe), 0.85, 1.60);
         return Math.round(cals * finalMult);
       }
@@ -266,13 +392,18 @@ export function calculateLoadScore(
       return Math.round(s.durationMinutes * rpe * 0.85 * baseMult);
     }
     case 'Run': {
+      const hrMult = hrIntensityMultiplier('Run', s.hrZoneTimes);
+      if (hrMult != null) {
+        // v7 imported path — HR carries intensity, so only TERRAIN subtypes
+        // keep a multiplier (pace-derived ones would double-count it).
+        const base = cals ?? Math.round(bw * runFallbackMet(s.subtype) * durationHours);
+        const terrainMult = runTerrainMultiplier(s.subtype);
+        return Math.round(base * terrainMult * hrMult * importedRpeNudge(s.intensity));
+      }
+      // Manual path: calories can't see effort — normal-weight RPE folds in,
+      // and the full pace-intensity subtype table applies.
       const baseMult = Math.min(1.40, runMultiplier(s.subtype));
-      // Prefer active calories; otherwise estimate energy from MET × body
-      // weight × hours (NOT raw RPE × minutes). Round the estimate to whole
-      // calories before applying the multiplier.
       const base = cals ?? Math.round(bw * runFallbackMet(s.subtype) * durationHours);
-      // Fold RPE/HR intensity in (v5): calories alone rated a zone-5 interval
-      // run like an easy jog — the subtype pace band can't see the effort.
       const finalMult = clamp(baseMult + intensityLoadAdjustment(rpe), 0.80, 1.60);
       return Math.round(base * finalMult);
     }
@@ -327,6 +458,90 @@ export function calculateLoadScore(
   }
 }
 
+/**
+ * How much of a session's load came from its HR zone distribution — the
+ * quantified answer to "what did my heart rate actually do to this number?".
+ * Only meaningful for imported Run/BJJ (the activities whose load reads zone
+ * data); returns undefined for everything else.
+ */
+export interface HrLoadImpact {
+  /** Load this session would score at a TYPICAL HR profile for the activity. */
+  baselineLoad: number;
+  /** Load it actually scores with this session's zone distribution. */
+  actualLoad: number;
+  /** actualLoad − baselineLoad (signed). */
+  deltaLoad: number;
+  /** The HR multiplier itself, e.g. 1.12. */
+  multiplier: number;
+  /** Raw time-weighted zone intensity before re-centring. */
+  rawZoneIntensity: number;
+  /** The activity's neutral reference point. */
+  reference: number;
+  /** How much the RPE nudge moved it, in load points (signed). */
+  rpeDeltaLoad: number;
+}
+
+/**
+ * Decompose an imported session's load into "what the calories and subtype
+ * say" vs "what the heart rate did to it" vs "what RPE did to it". Powers the
+ * HR card's impact line and the load info modal — the user should never have to
+ * take the HR contribution on faith.
+ */
+export function hrLoadImpact(
+  s: LoadInput,
+  bodyWeightKg: number = DEFAULT_BODY_WEIGHT_KG,
+): HrLoadImpact | undefined {
+  if (s.type !== 'Run' && s.type !== 'BJJ') return undefined;
+  const raw = zoneIntensityFactor(s.hrZoneTimes);
+  if (raw == null) return undefined;
+  const multiplier = hrMultiplierFromRaw(s.type, raw);
+
+  const actualLoad = calculateLoadScore(s, bodyWeightKg);
+  // Neutral-HR counterfactual: same session, zone profile exactly at the
+  // activity's reference point (multiplier ×1.00) and no RPE nudge.
+  const baselineLoad = Math.round(actualLoad / (multiplier * importedRpeNudge(s.intensity)));
+  const withoutRpe = Math.round(actualLoad / importedRpeNudge(s.intensity));
+
+  return {
+    baselineLoad,
+    actualLoad,
+    deltaLoad: actualLoad - baselineLoad,
+    multiplier,
+    rawZoneIntensity: raw,
+    reference: ZONE_REFERENCE[s.type] ?? 1.0,
+    rpeDeltaLoad: actualLoad - withoutRpe,
+  };
+}
+
+/**
+ * True when the HR profile is close enough to normal for the activity that
+ * reporting the difference would be noise — the UI says "typical" instead of
+ * "+0 pts", which otherwise reads as though the feature were broken.
+ *
+ * Lives with the model rather than in the screens: what counts as a typical
+ * session is a property of the load calculation, and it was being decided
+ * independently in two different components.
+ */
+export function isTypicalHrProfile(impact: HrLoadImpact): boolean {
+  return Math.abs(impact.deltaLoad) < Math.max(5, impact.baselineLoad * 0.02);
+}
+
+/**
+ * Heart-rate zone boundaries in bpm for a given max HR, using the standard
+ * %HRmax model intervals.icu/Garmin report against (Z1 50-60% … Z5 90-100%).
+ * Used to tell the user which actual heart rates each zone covers.
+ */
+export function hrZoneRanges(maxHeartRate: number, zoneCount = 5): { lo: number; hi: number }[] {
+  const max = maxHeartRate > 0 ? maxHeartRate : 190;
+  // Z1 starts at 50% of max; the remaining span splits evenly across zones.
+  const start = 0.5;
+  const step = (1 - start) / zoneCount;
+  return Array.from({ length: zoneCount }, (_, i) => ({
+    lo: Math.round(max * (start + step * i)),
+    hi: Math.round(max * (start + step * (i + 1))),
+  }));
+}
+
 export interface WeeklyLoad {
   completedLoad: number;
   plannedLoad: number;
@@ -358,6 +573,17 @@ export function isRecoveryType(t: SessionType): boolean {
   return RECOVERY_TYPES.includes(t);
 }
 
+/**
+ * Did this session actually happen? 'Partial' counts — a session you cut short
+ * still cost you something. Everything downstream (weekly totals, ACWR, body
+ * battery, readiness, calories burned) keys off this one question, and it was
+ * spelled out inline at a dozen call sites where a new status would have had to
+ * be remembered in each.
+ */
+export function isCompletedSession(s: Pick<Session, 'status'>): boolean {
+  return s.status === 'Completed' || s.status === 'Partial';
+}
+
 export function calculateWeeklyLoad(
   sessions: Session[],
   weeklyTarget: number,
@@ -377,7 +603,7 @@ export function calculateWeeklyLoad(
   for (const s of sessions) {
     const score = s.loadScore ?? calculateLoadScore(s, bodyWeightKg);
     byType[s.type] = (byType[s.type] ?? 0) + 1;
-    if (s.status === 'Completed' || s.status === 'Partial') {
+    if (isCompletedSession(s)) {
       completedLoad += score;
       sessionsCompleted += 1;
       if (isRecoveryType(s.type)) {

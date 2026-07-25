@@ -20,15 +20,20 @@ import {
   getSessions, getSettings, addTemplate,
 } from '../storage';
 import { TYPE_DEFAULTS, ALL_TYPES, HIKING_DIFFICULTIES, DEFAULT_HIKING_DIFFICULTY } from '../defaults';
-import { calculateLoadScore, calculateWeeklyLoad, classifyHikingDifficulty } from '../load';
+import {
+  calculateLoadScore, calculateWeeklyLoad, classifyHikingDifficulty, hrLoadImpact,
+  isTypicalHrProfile, HrLoadImpact,
+} from '../load';
 import { InfoModal, InfoSection, infoStyles } from '../components/InfoModal';
+import { HrSummaryCard } from '../components/HrSummaryCard';
 import {
   todayString, parseDateString, toDateString, formatLong, parseTime, timeFromDate,
-  weekRange, isInRange, formatTime,
+  weekRange, isInRange, formatTime, formatDuration, pad2,
 } from '../dates';
 import { projectedMessage } from '../messages';
 import { Pill } from '../components/Pill';
 import { DurationDropdown } from '../components/DurationDropdown';
+import { DurationWheel } from '../components/DurationWheel';
 import { Section, Card } from '../components/Section';
 import { RootStackParamList } from '../navigation';
 
@@ -70,6 +75,9 @@ export default function AddSessionScreen() {
   const [showTime, setShowTime] = useState(false);
 
   const [editingId, setEditingId] = useState<string | undefined>(params.sessionId);
+  // Read-only HR data carried by imported sessions (intervals.icu) — shown in
+  // the HR summary card; preserved through edits (updateSession merges).
+  const [hrData, setHrData] = useState<{ avgHr?: number; maxHr?: number; hrZoneTimes?: number[] } | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [allSessions, setAllSessions] = useState<Session[]>([]);
   const [saveBurst, setSaveBurst] = useState(0);
@@ -103,6 +111,9 @@ export default function AddSessionScreen() {
           setTrailName(existing.trailName ?? '');
           setHikingDifficulty(existing.hikingDifficulty ?? DEFAULT_HIKING_DIFFICULTY);
           setSteps(existing.steps !== undefined ? String(existing.steps) : '');
+          if (existing.avgHr != null || existing.maxHr != null || existing.hrZoneTimes?.length) {
+            setHrData({ avgHr: existing.avgHr, maxHr: existing.maxHr, hrZoneTimes: existing.hrZoneTimes });
+          }
         }
       }
     })();
@@ -149,20 +160,33 @@ export default function AddSessionScreen() {
   const autoDifficulty = type === 'Hiking' ? classifyHikingDifficulty(elevationNum, milesNum) : undefined;
   const effectiveDifficulty: HikingDifficulty = autoDifficulty ?? hikingDifficulty;
 
+  // The exact input the load model sees. MUST include hrZoneTimes: without it
+  // an imported Run/BJJ silently scores on the manual RPE path here while
+  // storage scores it on the HR path, so the preview and the saved session
+  // disagreed — and RPE appeared to swing the load far more than it really does.
+  const loadInput = useMemo(
+    () => ({
+      type, subtype, durationMinutes: duration, intensity,
+      activeCalories: caloriesNum,
+      miles: (type === 'Run' || type === 'Hiking') ? milesNum : undefined,
+      hikingDifficulty: type === 'Hiking' ? effectiveDifficulty : undefined,
+      packWeightLbs: type === 'Hiking' ? packNum : undefined,
+      elevationGainFeet: type === 'Hiking' ? elevationNum : undefined,
+      hrZoneTimes: hrData?.hrZoneTimes,
+    }),
+    [type, subtype, duration, intensity, caloriesNum, milesNum, effectiveDifficulty, packNum, elevationNum, hrData],
+  );
+
   // Live load preview
   const loadScore = useMemo(
-    () => calculateLoadScore(
-      {
-        type, subtype, durationMinutes: duration, intensity,
-        activeCalories: caloriesNum,
-        miles: (type === 'Run' || type === 'Hiking') ? milesNum : undefined,
-        hikingDifficulty: type === 'Hiking' ? effectiveDifficulty : undefined,
-        packWeightLbs: type === 'Hiking' ? packNum : undefined,
-        elevationGainFeet: type === 'Hiking' ? elevationNum : undefined,
-      },
-      settings.bodyWeightKg,
-    ),
-    [type, subtype, duration, intensity, caloriesNum, milesNum, effectiveDifficulty, packNum, elevationNum, settings.bodyWeightKg]
+    () => calculateLoadScore(loadInput, settings.bodyWeightKg),
+    [loadInput, settings.bodyWeightKg],
+  );
+
+  // What the HR data itself contributed (imported Run/BJJ only).
+  const hrImpact = useMemo(
+    () => hrLoadImpact(loadInput, settings.bodyWeightKg),
+    [loadInput, settings.bodyWeightKg],
   );
 
   const { startStr, endStr } = weekRange(parseDateString(date), settings.weekStartsOn);
@@ -193,6 +217,7 @@ export default function AddSessionScreen() {
   const showCalories = ['BJJ', 'Lift', 'Run', 'Rock Climb', 'Hiking'].includes(type);
   const showDistance = type === 'Run' || type === 'Hiking';
   const isHiking = type === 'Hiking';
+  const isRun = type === 'Run';
 
   // Pace (min/mi) shown for runs when both distance + duration are present.
   const pace = type === 'Run' && milesNum && milesNum > 0
@@ -350,7 +375,9 @@ export default function AddSessionScreen() {
               <Text style={styles.label}>Date</Text>
               <Pressable style={styles.input} onPress={() => setShowDate(true)}>
                 <Ionicons name="calendar-outline" size={16} color={colors.textDim} />
-                <Text style={styles.inputText}>{formatLong(date)}</Text>
+                {/* flexShrink + ellipsis: a long date used to run right up to
+                    the box edge, leaving no padding on the right. */}
+                <Text style={styles.inputText} numberOfLines={1}>{formatLong(date)}</Text>
               </Pressable>
             </View>
             <View style={styles.col}>
@@ -387,12 +414,19 @@ export default function AddSessionScreen() {
             />
           )}
 
-          {/* Duration — dropdown (hours + minutes) for hikes, which span a wide
-              range; +/- stepper for everything else where it's quicker. */}
+          {/* Duration — h:m:s wheel for runs (pace needs seconds to be right),
+              hours+minutes dropdown for hikes, which span a wide range;
+              +/- stepper for everything else where it's quicker. */}
           <Text style={styles.label}>
             Duration · {formatDuration(duration)}
           </Text>
-          {isHiking ? (
+          {isRun ? (
+            <DurationWheel
+              valueMinutes={duration}
+              onChange={setDuration}
+              color={typeColors[type]}
+            />
+          ) : isHiking ? (
             <DurationDropdown
               valueMinutes={duration}
               onChange={setDuration}
@@ -416,7 +450,9 @@ export default function AddSessionScreen() {
             <>
               <Text style={styles.label}>
                 Intensity · RPE {intensity}
-                {(type === 'Run' || type === 'Hiking') ? ' (used if no calories)' : ''}
+                {hrImpact
+                  ? ' (set from HR · barely affects load)'
+                  : (type === 'Run' || type === 'Hiking') ? ' (used if no calories)' : ''}
               </Text>
               {intensityRow}
             </>
@@ -581,7 +617,9 @@ export default function AddSessionScreen() {
                 </View>
               )}
               <TextInput
-                style={styles.textInput}
+                // Spaced off the option chips above — without it the chip row's
+                // wrap gap collapsed against the box and the two overlapped.
+                style={[styles.textInput, locationOptions.length > 0 && styles.inputSpaced]}
                 placeholder="Optional location"
                 placeholderTextColor={colors.textFaint}
                 value={location}
@@ -603,6 +641,19 @@ export default function AddSessionScreen() {
         </Card>
       </Section>
 
+      {hrData && (
+        <Section title="Heart rate" subtitle="From your watch via intervals.icu">
+          <HrSummaryCard
+            avgHr={hrData.avgHr}
+            maxHr={hrData.maxHr}
+            hrZoneTimes={hrData.hrZoneTimes}
+            userMaxHr={settings.maxHeartRate ?? DEFAULT_SETTINGS.maxHeartRate}
+            impact={hrImpact}
+            activityLabel={type}
+          />
+        </Section>
+      )}
+
       <Section title="Load preview">
         <Card>
           <View style={styles.previewRow}>
@@ -623,7 +674,29 @@ export default function AddSessionScreen() {
           <Text style={[styles.previewMsg, { color: toneColor(additionMsg.tone) }]}>
             {additionMsg.label} · brings week to {Math.round(newWeekly.percentProjected)}% of target
           </Text>
-          {showCalories && (
+          {hrImpact && (
+            <View style={styles.hrImpactRow}>
+              <Text style={styles.previewLabel}>From heart rate</Text>
+              <Text style={[
+                styles.hrImpactValue,
+                { color: isTypicalHrProfile(hrImpact) ? colors.textDim : hrImpact.deltaLoad > 0 ? colors.success : colors.warn },
+              ]}>
+                {isTypicalHrProfile(hrImpact)
+                  ? 'typical'
+                  : `${hrImpact.deltaLoad > 0 ? '+' : '−'}${Math.abs(hrImpact.deltaLoad)} pts`}
+                <Text style={styles.hrImpactMult}>{`  ×${hrImpact.multiplier.toFixed(2)}`}</Text>
+              </Text>
+            </View>
+          )}
+          {hrImpact && (
+            <Text style={styles.previewNote}>
+              {isTypicalHrProfile(hrImpact)
+                ? `Your zone distribution is about average for a ${type} session, so load sits at the ${hrImpact.baselineLoad}-pt baseline. `
+                : `A typical ${type} session at this calorie burn scores ${hrImpact.baselineLoad}; your zones ${hrImpact.deltaLoad > 0 ? 'raised' : 'lowered'} it to ${hrImpact.actualLoad}. `}
+              {`RPE moved it ${hrImpact.rpeDeltaLoad >= 0 ? '+' : '−'}${Math.abs(hrImpact.rpeDeltaLoad)} pts.`}
+            </Text>
+          )}
+          {showCalories && !hrImpact && (
             <Text style={styles.previewNote}>
               {isHiking
                 ? autoDifficulty
@@ -650,6 +723,7 @@ export default function AddSessionScreen() {
           duration, intensity, autoDifficulty, effectiveDifficulty,
           bodyWeightKg: settings.bodyWeightKg ?? 80,
           loadScore,
+          hrImpact,
         })}
       </InfoModal>
 
@@ -710,19 +784,12 @@ function toneColor(tone: 'light' | 'moderate' | 'heavy'): string {
   return colors.danger;
 }
 
-/** Human-readable duration label, e.g. 75 → "1h 15m", 90 → "1h 30m", 45 → "45 min". */
-function formatDuration(minutes: number): string {
-  if (minutes < 60) return `${minutes} min`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m === 0 ? `${h}h` : `${h}h ${m}m`;
-}
-
 interface LoadInfoParams {
   caloriesNum?: number; milesNum?: number; elevationNum?: number; packNum?: number;
   duration: number; intensity: number;
   autoDifficulty?: HikingDifficulty; effectiveDifficulty: HikingDifficulty;
   bodyWeightKg: number; loadScore: number;
+  hrImpact?: HrLoadImpact;
 }
 
 function buildLoadInfoContent(type: SessionType, p: LoadInfoParams): React.ReactNode {
@@ -790,16 +857,50 @@ function buildLoadInfoContent(type: SessionType, p: LoadInfoParams): React.React
 
   // Generic formula summary for other types
   const formulas: Record<string, string> = {
-    'Run': 'Calories (or MET × weight × hours) × subtype multiplier (0.90–1.30, capped 1.40).',
-    'BJJ': 'Calories (or duration × RPE × 0.85) × subtype multiplier (1.00–1.30).',
+    'Run': 'Calories (or MET × weight × hours) × terrain multiplier × your HR-zone multiplier. Without HR data, the pace-based subtype multiplier and RPE stand in for it.',
+    'BJJ': 'Calories (or duration × RPE × 0.85) × subtype multiplier × your HR-zone multiplier. Without HR data, RPE stands in for it.',
     'Lift': 'MET × body weight × hours × (subtype base + RPE adjustment), capped 1.45.',
     'Rock Climb': 'Calories (or MET × weight × hours) × (subtype base 1.00–1.35 + RPE adjustment), clamped 0.85–1.45.',
-    'Sauna': 'Low MET × body weight × hours × 0.50.',
-    'Cold Plunge': 'Low MET × body weight × hours × 0.30.',
-    'Sauna + Cold Plunge': 'Low MET × body weight × hours × 0.50.',
+    'Sauna': 'MET 3.0 × body weight × hours × 0.85 — sauna holds heart rate around 100–130 bpm, so it is scored as real Zone-1/2 cardiovascular work, not as rest.',
+    'Cold Plunge': 'MET 2.0 × body weight × hours × 0.80 (small because it is brief, but not free).',
+    'Sauna + Cold Plunge': 'MET 3.0 × body weight × hours × 0.90.',
     'Mobility / Recovery': 'MET × body weight × hours × 1.00.',
     'Rest': 'Always 0.',
   };
+  if (p.hrImpact) {
+    const i = p.hrImpact;
+    return (
+      <>
+        <InfoSection heading={type}>
+          <Text style={infoStyles.body}>{formulas[type]}</Text>
+        </InfoSection>
+        <InfoSection heading="What your heart rate did">
+          <Text style={infoStyles.body}>
+            {'A typical '}{type}{' session scores '}
+            <Text style={infoStyles.bold}>{i.baselineLoad}</Text>
+            {' points at this calorie burn. Yours spent enough time in the higher zones to read '}
+            <Text style={infoStyles.bold}>×{i.multiplier.toFixed(2)}</Text>
+            {', so the load is '}
+            <Text style={infoStyles.bold}>{i.actualLoad}</Text>
+            {` — ${i.deltaLoad >= 0 ? 'up' : 'down'} ${Math.abs(i.deltaLoad)} points.`}
+          </Text>
+        </InfoSection>
+        <InfoSection heading="What RPE did">
+          <Text style={infoStyles.body}>
+            {'RPE '}<Text style={infoStyles.bold}>{p.intensity}</Text>
+            {` moved it ${i.rpeDeltaLoad >= 0 ? '+' : '−'}${Math.abs(i.rpeDeltaLoad)} points. `}
+            {'Your heart rate is the real measurement here, and RPE is derived from it, so letting RPE ' +
+             'swing the score too would count the same effort twice. Only RPE 1 and 10 carry real weight.'}
+          </Text>
+        </InfoSection>
+        <InfoSection heading="Result">
+          <Text style={infoStyles.body}>
+            {'Load: '}<Text style={infoStyles.bold}>{p.loadScore}</Text>
+          </Text>
+        </InfoSection>
+      </>
+    );
+  }
   return (
     <>
       <InfoSection heading={type}>
@@ -826,7 +927,7 @@ function formatPace(minPerMile: number): string {
   // Handle rounding 60s up to the next minute.
   const m = secs === 60 ? mins + 1 : mins;
   const s = secs === 60 ? 0 : secs;
-  return `${m}:${String(s).padStart(2, '0')}`;
+  return `${m}:${pad2(s)}`;
 }
 
 const styles = StyleSheet.create({
@@ -850,7 +951,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md, paddingVertical: 12,
     borderRadius: radius.md, borderWidth: 1, borderColor: colors.border,
   },
-  inputText: { color: colors.text, fontSize: fontSize.md },
+  inputText: { color: colors.text, fontSize: fontSize.md, flexShrink: 1 },
+  inputSpaced: { marginTop: spacing.sm },
   textInput: {
     backgroundColor: colors.surfaceAlt,
     color: colors.text,
@@ -891,6 +993,13 @@ const styles = StyleSheet.create({
   previewValue: { color: colors.text, fontSize: fontSize.xl, fontWeight: '800' },
   previewValueRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   previewMsg: { marginTop: spacing.sm, fontSize: fontSize.sm, fontWeight: '700' },
+  hrImpactRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingVertical: 4, marginTop: spacing.xs,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing.sm,
+  },
+  hrImpactValue: { fontSize: fontSize.md, fontWeight: '800' },
+  hrImpactMult: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '700' },
   previewNote: { marginTop: spacing.xs, fontSize: fontSize.xs, color: colors.textFaint, lineHeight: 15 },
 
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: spacing.md, marginBottom: spacing.xs },
