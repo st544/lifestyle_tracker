@@ -7,12 +7,15 @@
  * have never been verified against live data — a wrong key name shows up as
  * "that field never populates", which is invisible without this.
  *
- * Usage (PowerShell):
- *   $env:ICU_API_KEY = "your-key-here"
- *   node scripts/dump-icu.mjs
+ * Usage — pass the key as an argument (works in any shell):
+ *   node scripts/dump-icu.mjs YOUR_KEY_HERE
  *
- * Usage (git bash):
- *   ICU_API_KEY=your-key-here node scripts/dump-icu.mjs
+ * Or via the environment, if you would rather keep it out of shell history:
+ *   PowerShell:  $env:ICU_API_KEY = "your-key"; node scripts/dump-icu.mjs
+ *   git bash:    ICU_API_KEY=your-key node scripts/dump-icu.mjs
+ *
+ * Both forms must run in ONE shell — setting the variable in PowerShell and
+ * then running node from a different shell leaves it unset.
  *
  * Writes ./icu-dump/*.json and prints a field-presence report. The API key is
  * never written to a file or printed. icu-dump/ is gitignored.
@@ -20,11 +23,28 @@
 
 import { writeFileSync, mkdirSync } from 'fs';
 
-const KEY = process.env.ICU_API_KEY?.trim();
+// Key from argv (survives any shell) or the env var. Strip stray wrapping
+// quotes — pasting `"abc"` into PowerShell's assignment is an easy mistake and
+// produces a key that looks right but authenticates as `"abc"` including the
+// quote characters.
+const RAW = (process.argv[2] ?? process.env.ICU_API_KEY ?? '').trim();
+const KEY = RAW.replace(/^['"]|['"]$/g, '').trim();
+
 if (!KEY) {
-  console.error('Set ICU_API_KEY first. PowerShell:  $env:ICU_API_KEY = "your-key"');
+  console.error(
+    'No API key given.\n\n' +
+    'Simplest form — pass it directly, works in any shell:\n' +
+    '  node scripts/dump-icu.mjs YOUR_KEY_HERE\n\n' +
+    'Get the key at intervals.icu -> Settings -> Developer.',
+  );
   process.exit(1);
 }
+
+// Sanity-check the key WITHOUT printing it: a good intervals.icu key is a
+// longish run of alphanumerics with no whitespace.
+console.log(`Key loaded: ${KEY.length} chars${/\s/.test(KEY) ? '  ** contains whitespace — likely a bad paste **' : ''}`);
+if (RAW !== KEY) console.log('  (stripped wrapping quotes from the value)');
+if (KEY.length < 10) console.log('  ** looks too short — probably truncated **');
 
 const BASE = 'https://intervals.icu/api/v1';
 const auth = 'Basic ' + Buffer.from(`API_KEY:${KEY}`).toString('base64');
@@ -33,7 +53,24 @@ const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().s
 async function get(path) {
   const res = await fetch(`${BASE}${path}`, { headers: { Authorization: auth } });
   if (!res.ok) {
-    throw new Error(`GET ${path} → ${res.status} ${res.statusText}\n${(await res.text()).slice(0, 300)}`);
+    const body = (await res.text().catch(() => '')).slice(0, 400);
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        `intervals.icu rejected the key (${res.status}).\n` +
+        `Response: ${body || '(empty)'}\n\n` +
+        'Checks, in order of likelihood:\n' +
+        '  1. Is this the key from intervals.icu -> Settings -> DEVELOPER?\n' +
+        '     (Not your password, and not the Garmin connection.)\n' +
+        '  2. Did the whole key get pasted? Compare the char count above\n' +
+        '     against the key on the website.\n' +
+        '  3. Regenerating a key invalidates the old one — if you have\n' +
+        '     regenerated since setting up the phone app, the phone has the\n' +
+        '     stale one and this has the new one (or vice versa).\n' +
+        '  4. Try the key that is currently in the phone app\n' +
+        '     (Settings -> intervals.icu sync) since that one demonstrably works.',
+      );
+    }
+    throw new Error(`GET ${path} -> ${res.status} ${res.statusText}\n${body}`);
   }
   return res.json();
 }

@@ -79,10 +79,14 @@ export interface IcuWellness {
   spO2?: number | null;      // % (pulse ox daily value)
   steps?: number | null;     // daily step count
   /**
-   * Garmin's morning Body Battery (0-100). Field name written from the API
-   * docs, NOT a live payload — like vo2max/spO2/steps before it, a mismatch
-   * shows up as "never populates" rather than a crash. When absent the app
-   * falls back to its own model in `health.ts`.
+   * Garmin's morning Body Battery (0-100).
+   *
+   * VERIFIED ABSENT 2026-07-25 against a live payload: the wellness record
+   * carries id, ctl, atl, rampRate, ctlLoad, atlLoad, sportInfo, updated,
+   * restingHR, hrv, sleepSecs, sleepScore, sleepQuality, steps, tempWeight,
+   * tempRestingHR — and no body-battery field under any name. Kept (harmless,
+   * tolerant) in case intervals.icu adds it; until then `health.ts` always
+   * falls back to its own calibrated model. Do not spend time hunting for it.
    */
   bodyBattery?: number | null;
 }

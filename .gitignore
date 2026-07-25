@@ -40,3 +40,6 @@ Thumbs.db
 # claude
 .claude/
 .claude_backup/
+
+# Raw intervals.icu API dumps (scripts/dump-icu.mjs) — personal health data
+icu-dump/

@@ -82,9 +82,30 @@ export function zoneIntensityFactor(zoneTimesSec?: number[]): number | undefined
  * the whole session. Judging BJJ against a running-shaped reference is what
  * made an ordinary class look "easy" and pulled its load down.
  */
+/*
+ * CALIBRATED 2026-07-25 against live intervals.icu zone data (see icu-dump/).
+ *
+ * The first cut of these numbers assumed a FIVE-zone array. Garmin/intervals.icu
+ * actually returns SEVEN (`icu_hr_zone_times` = [Z1..Z7]), which shifts the
+ * whole scale, and the measured distributions were nothing like the guess:
+ *
+ *   BJJ  n=7 sessions   raw IF mean 0.682  (range 0.617–0.726)   61–84% of time in Z1
+ *   Run  n=2 sessions   raw IF mean 1.142  (range 1.038–1.245)   5–10% of time in Z1
+ *
+ * A BJJ class living two-thirds in Z1 is not an easy session — it is what the
+ * sport looks like, with drilling and instruction between hard rounds. Judged
+ * against the old 0.85 reference every class scored ×0.83, i.e. ~17% under its
+ * own calorie baseline, permanently.
+ *
+ * Run is set to 1.05 rather than the measured 1.142: both sampled runs were
+ * hard (85% and 88% of max HR), so their mean is not a "typical" run. 1.05 is
+ * the steady Z3-ish anchor, which puts the easier of the two at ×0.99 and the
+ * harder at ×1.20 — the discrimination we actually want. Revisit once there
+ * are genuinely easy runs in the sample.
+ */
 const ZONE_REFERENCE: Partial<Record<SessionType, number>> = {
-  BJJ: 0.85,
-  Run: 0.95,
+  BJJ: 0.68,
+  Run: 1.05,
 };
 
 /** Bounds on how far HR alone can move a session's load. */

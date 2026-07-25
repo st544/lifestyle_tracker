@@ -685,9 +685,14 @@ export async function migrateSleepQualityIfNeeded(): Promise<void> {
  * RPE's influence on imported sessions drops to ±2% except at the 1/10
  * extremes, imported runs drop the pace-derived subtype multiplier (HR already
  * measures that intensity) and keep only terrain premiums, and Sauna/Cold
- * Plunge load rises to match their real HR response.
+ * Plunge load rises to match their real HR response;
+ * v8 = zone references RE-CALIBRATED against live intervals.icu data, which
+ * returns SEVEN HR zones rather than the five v6/v7 assumed. Measured BJJ
+ * sessions sit at raw IF 0.68 (61-84% of the class in Z1 — that IS the sport),
+ * so the old 0.85 reference had every class scoring ~17% below its own calorie
+ * baseline. See the ZONE_REFERENCE comment in load.ts.
  */
-export const CURRENT_LOAD_MODEL_VERSION = 7;
+export const CURRENT_LOAD_MODEL_VERSION = 8;
 
 /**
  * Recompute every session's `loadScore` under the current load model whenever

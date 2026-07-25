@@ -238,19 +238,21 @@ export function estimateRpeForBjj(input: {
   const workingSec = clean.slice(1).reduce((a, b) => a + b, 0);
   const workingFrac = workingSec / total;
 
-  // Intensity of the working time only, spread across RPE ~4 (Z2) → 10 (Zn).
-  let workingRpe = 4;
+  // Intensity of the working time only, spread across RPE ~5 (Z2) → 10 (Zn).
+  let workingRpe = 5;
   if (workingSec > 0 && n > 2) {
     let weighted = 0;
     for (let i = 1; i < n; i++) {
-      weighted += clean[i] * (4 + 6 * ((i - 1) / (n - 2)));
+      weighted += clean[i] * (5 + 5 * ((i - 1) / (n - 2)));
     }
     workingRpe = weighted / workingSec;
   }
 
-  // Scale toward a Z1-only floor of 3 when very little of the class was working
-  // time. 60%+ working time applies the full working intensity.
-  const scale = clamp(workingFrac / 0.6, 0.35, 1);
+  // CALIBRATED 2026-07-25 against 7 real sessions. A normal class runs only
+  // ~30% of its time above Z1 (measured range 16–39%), so `0.32` — not some
+  // generic 60% — is what "a full session's worth of work" means in BJJ.
+  // Scaling against 0.6 rated every real class 4–5 when the athlete reports ~7.
+  const scale = clamp(workingFrac / 0.32, 0.35, 1);
   let rpe = 3 + (workingRpe - 3) * scale;
 
   // Peak-effort bias — one maximal scramble matters even if brief.
@@ -259,6 +261,13 @@ export function estimateRpeForBjj(input: {
     if (peakPct >= 0.97) rpe += 1.0;
     else if (peakPct >= 0.92) rpe += 0.5;
   }
+
+  // Duration: BJJ classes run 90–135 min, and time on the mat is itself
+  // fatiguing in a way the zone mix doesn't show. Without this a two-hour
+  // class rates the same as a one-hour one at identical intensity.
+  const minutes = total / 60;
+  if (minutes >= 110) rpe += 1.0;
+  else if (minutes >= 75) rpe += 0.5;
 
   return Math.max(1, Math.min(10, Math.round(rpe)));
 }
