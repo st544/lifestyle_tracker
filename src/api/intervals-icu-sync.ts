@@ -45,7 +45,8 @@ import {
 import { toDateString } from '../dates';
 import { calculateLoadScore, classifyHikingDifficulty } from '../load';
 import {
-  estimateRpe, estimateRpeForBjj, estimateRpeFromZones, inferRunSubtype, inferRunSubtypeFromStats,
+  estimateRpe, estimateRpeForBjj, estimateRpeFromZones, inferBjjSubtype,
+  inferRunSubtype, inferRunSubtypeFromStats,
 } from '../rpe';
 import {
   IcuActivity, IcuWellness, fetchActivities, fetchWellness,
@@ -406,6 +407,12 @@ function activityToSession(
     : undefined;
 
   let subtype: string | undefined;
+  // BJJ: label the session from its zone mix (technique / normal / hard
+  // sparring). Descriptive only — imported BJJ holds its load multiplier
+  // flat so this can't double-count the HR intensity it came from.
+  if (type === 'BJJ') {
+    subtype = inferBjjSubtype(act.icu_hr_zone_times);
+  }
   if (type === 'Run') {
     subtype = inferRunSubtypeFromStats({
       miles,

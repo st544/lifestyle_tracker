@@ -10,6 +10,7 @@ import {
 import { getSessions, getSettings, getDailyLogs } from '../storage';
 import { calculateWeeklyLoad, isRecoveryType, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
+import { calculateMonotony } from '../training-plan';
 import { calculateWellness } from '../wellness';
 import { calculateReadiness } from '../readiness';
 import { weekRange, isInRange, toDateString, parseDateString } from '../dates';
@@ -103,6 +104,36 @@ export default function TrendsScreen() {
     }
     return out;
   }, [sessions, dailyLogs, settings.weekStartsOn, range]);
+
+  /**
+   * Foster monotony + strain per displayed week, measured at each week's end.
+   * ACWR on this athlete's real data sat in "Optimal" every single week, so
+   * the useful question over time is not how much load there was but how
+   * evenly it was spread.
+   */
+  const monotonyWeekly = useMemo(
+    () => weekly.map((w) => {
+      const end = parseDateString(w.startStr);
+      end.setDate(end.getDate() + 6);
+      return calculateMonotony(sessions, end);
+    }),
+    [weekly, sessions],
+  );
+
+  const monotonySeries: LineSeries[] = [
+    {
+      name: 'Monotony',
+      color: zelda.rupeeGreen ?? colors.success,
+      data: weekly.map((w, i) => ({ label: w.label, value: monotonyWeekly[i]?.monotony ?? null })),
+      yAxis: 'left',
+      format: (v) => v.toFixed(2),
+    },
+  ];
+
+  const strainData: BarPoint[] = weekly.map((w, i) => ({
+    label: w.label,
+    value: monotonyWeekly[i]?.strain ?? 0,
+  }));
 
   const loadData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.load }));
   const sessionsData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.sessions }));
@@ -297,6 +328,22 @@ export default function TrendsScreen() {
             series={acwrSeries}
             height={200}
             emptyMessage="Log a few weeks of sessions to build a baseline."
+          />
+          <LineChart
+            title="Training monotony"
+            subtitle="Load spread across the week — 1.5+ means hard and easy days look alike"
+            series={monotonySeries}
+            height={200}
+            targetLeft={1.5}
+            emptyMessage="Log a couple of weeks to see how evenly your load is spread."
+          />
+          <BarChart
+            title="Training strain"
+            subtitle="Weekly load x monotony — a lot of work, all of it the same"
+            data={strainData}
+            color={colors.warn}
+            format={(v) => String(Math.round(v))}
+            emptyMessage="Needs a week of completed sessions."
           />
           <BarChart
             title="Sessions per week"

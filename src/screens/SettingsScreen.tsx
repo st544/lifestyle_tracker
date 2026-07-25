@@ -12,6 +12,7 @@ import { getSettings, saveSettings, exportAllAsJson } from '../storage';
 import { todayString } from '../dates';
 import * as haptics from '../haptics';
 import { toast } from '../toast';
+import { syncMorningReadinessReminder } from '../notifications';
 import { Section, Card } from '../components/Section';
 import { RootStackParamList } from '../navigation';
 import { pushCloudSync } from '../api/cloud-sync';
@@ -31,6 +32,8 @@ export default function SettingsScreen() {
   const [sleepNeed, setSleepNeed] = useState<string>('8');
   const [compDate, setCompDate] = useState<string>('');
   const [compName, setCompName] = useState<string>('');
+  const [remindOn, setRemindOn] = useState(false);
+  const [remindHour, setRemindHour] = useState<string>('7');
   const [restingHr, setRestingHr] = useState<string>(String(DEFAULT_SETTINGS.restingHeartRate ?? 60));
   const [bodyWeightLb, setBodyWeightLb] = useState<string>(
     String(Math.round((DEFAULT_SETTINGS.bodyWeightKg ?? 80) * 2.2046)),
@@ -56,6 +59,8 @@ export default function SettingsScreen() {
       setSleepNeed(String(s.sleepNeedHours ?? 8));
       setCompDate(s.competitionDate ?? '');
       setCompName(s.competitionName ?? '');
+      setRemindOn(!!s.morningReadinessReminder);
+      setRemindHour(String(s.morningReminderHour ?? 7));
       setRestingHr(String(s.restingHeartRate ?? 60));
       if (typeof s.bodyWeightKg === 'number') setBodyWeightLb(String(Math.round(s.bodyWeightKg * 2.2046)));
       setUsdaKey(s.usdaApiKey ?? '');
@@ -106,6 +111,8 @@ export default function SettingsScreen() {
       sleepNeedHours: (() => { const n = parseFloat(sleepNeed); return n >= 4 && n <= 12 ? n : undefined; })(),
       competitionDate: /^\d{4}-\d{2}-\d{2}$/.test(compDate.trim()) ? compDate.trim() : undefined,
       competitionName: compName.trim() || undefined,
+      morningReadinessReminder: remindOn,
+      morningReminderHour: (() => { const n = parseInt(remindHour, 10); return n >= 0 && n <= 23 ? n : 7; })(),
       usdaApiKey: usdaKey.trim() || undefined,
       anthropicApiKey: apiKey.trim() || undefined,
       intervalsIcuEnabled: icuEnabled,
@@ -171,7 +178,16 @@ export default function SettingsScreen() {
   const save = async () => {
     const next: Settings = buildSettings();
     await saveSettings(next);
-    toast.success('Settings saved');
+    // Reschedule (or cancel) the daily reminder to match what was just saved.
+    // Fails soft — in Expo Go, or with permission denied, this is a no-op.
+    const scheduled = await syncMorningReadinessReminder(
+      !!next.morningReadinessReminder, next.morningReminderHour,
+    );
+    if (next.morningReadinessReminder && !scheduled) {
+      toast.warn('Settings saved — reminder needs notification permission and a native build');
+    } else {
+      toast.success('Settings saved');
+    }
     nav.goBack();
   };
 
@@ -270,6 +286,32 @@ export default function SettingsScreen() {
             keyboardType="numbers-and-punctuation"
           />
           <Text style={styles.hint}>Leave the date blank to hide the competition card.</Text>
+        </Card>
+      </Section>
+
+      <Section
+        title="Morning reminder"
+        subtitle="A daily nudge to check readiness before you plan training. Tapping it opens the app, which computes the live score — the notification itself can't carry it, since overnight HRV lands only minutes before."
+      >
+        <Card>
+          <Pressable style={styles.toggleRow} onPress={() => setRemindOn((v) => !v)}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.toggleTitle}>Morning readiness reminder</Text>
+              <Text style={styles.toggleSub}>Needs a native build — has no effect in Expo Go.</Text>
+            </View>
+            <View style={[styles.toggle, remindOn && { backgroundColor: colors.success + '33', borderColor: colors.success }]}>
+              <Ionicons
+                name={remindOn ? 'notifications' : 'notifications-off-outline'}
+                size={18}
+                color={remindOn ? colors.success : colors.textDim}
+              />
+            </View>
+          </Pressable>
+          <Text style={[styles.hrLabel, { marginTop: spacing.md }]}>Hour (0-23)</Text>
+          <TextInput
+            style={styles.textInput} value={remindHour} onChangeText={setRemindHour}
+            keyboardType="number-pad" placeholder="7" placeholderTextColor={colors.textFaint}
+          />
         </Card>
       </Section>
 

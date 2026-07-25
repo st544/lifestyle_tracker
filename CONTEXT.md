@@ -44,7 +44,8 @@ Primary user journey:
     ├── theme.ts               # colors, typeColors, typeIcons, zelda palette, rupeePalette
     ├── defaults.ts            # TYPE_DEFAULTS, QUICK_ADD_TYPES, ALL_TYPES
     ├── dates.ts               # weekRange, toDateString, formatTime, etc.
-    ├── training-plan.ts       # Foster monotony/strain (`calculateMonotony`, `monotonyBand`) + competition phasing (`competitionPhase`, `phaseWeeklyTarget`) — the athlete-facing feedback layer
+    ├── training-plan.ts       # Foster monotony/strain (`calculateMonotony`, `monotonyBand`) + competition phasing (`competitionPhase`, `phaseWeeklyTarget`) + `competitionRetrospective` — the athlete-facing feedback layer
+    ├── notifications.ts       # Morning readiness reminder (expo-notifications; NATIVE — needs an EAS rebuild). Not pure; fails soft everywhere
     ├── num.ts                 # `clamp` + `round1` — shared numeric helpers. Both had drifted into several private copies; one home means one definition
     ├── load.ts                # calculateLoadScore, calculateWeeklyLoad, getLoadZone, isRecoveryType, **isCompletedSession** (the one place "Completed or Partial" is spelled out — it was inlined at a dozen call sites), hrLoadImpact, isTypicalHrProfile, hrZoneRanges
     ├── merge.ts               # mergeCollection/mergeStores — LWW + delete-preserving reconciliation shared by phone pull and web push
@@ -268,6 +269,17 @@ Bands:
 
 Shown on Today (rolling card) and WeekScreen (as-of-week-end + rolling). Past weeks show the ratio as of that week's end date.
 
+## Calibration against real Garmin data (2026-07-24 CSVs, 2026-07-25 live API)
+
+> **2026-07-25 — the live intervals.icu payload landed** (`scripts/dump-icu.mjs`, output gitignored in `icu-dump/`). It overturned two assumptions, so load model went to **v8**:
+> - **`icu_hr_zone_times` has SEVEN zones, not five.** Everything fitted against an assumed 5-zone array was on the wrong scale.
+> - **Measured BJJ raw intensity factor is 0.682** (n=7, range 0.617–0.726), with **61–84% of every class in Z1** — that's the sport, not an easy session. The old 0.85 reference had every class scoring ~17% below its own calorie baseline. `ZONE_REFERENCE`: BJJ **0.85 → 0.68**, Run **0.95 → 1.05** (Run kept below its measured 1.14 mean because both sampled runs were hard; 1.05 is the steady-Z3 anchor that keeps the easy/hard split meaningful).
+> - **`estimateRpeForBjj` rescaled** to BJJ's real ~30% working-time norm (was scaling against 60%) plus a duration term. Real classes now read RPE **7**, matching the athlete's own report, instead of 4–5.
+> - **External validation: app load correlates 0.918 with intervals.icu's own `icu_training_load`** across the same sessions. The hike is the deliberate outlier (ratio 35 vs ~9–12) because intervals.icu scores HR only and the hike was 99% Z1 — the structural premium is exactly the cost it ignores.
+> - **`bodyBattery` is NOT in the wellness payload** under any name (verified key list: id, ctl, atl, rampRate, ctlLoad, atlLoad, sportInfo, updated, restingHR, hrv, sleepSecs, sleepScore, sleepQuality, steps, tempWeight, tempRestingHR). `vo2max`/`spO2` key names ARE correct but come back null for this athlete. Don't go hunting again.
+> - **Garmin reports MMA with `type: "Walk"`** — the name-first mapping in `activity-map.ts` is what saves it. Don't "simplify" that to type-first.
+> - Unused but available for future work: per-activity `icu_training_load` / `trimp` / `icu_intensity`, and daily `ctl`/`atl` (intervals.icu's own fitness/fatigue model).
+
 ## Calibration against real Garmin data (2026-07-24)
 
 Four weeks of the owner's actual Garmin export (HRV Status, Sleep, Activities) plus screenshots of the live app were run through the real modules. **Keep these findings in mind before "improving" any of the constants they set** — each one is a measurement, not a guess.
@@ -286,11 +298,22 @@ Answers the question ACWR structurally cannot: **does your week have any easy da
 - `monotony = meanDailyLoad / sdDailyLoad` over a 7-day window (zero-load days **counted**, not skipped — they're the point). `strain = totalLoad × monotony`.
 - Bands: `< 0.8` Highly varied · `0.8–1.5` **Balanced** (best adaptation) · `1.5–2.0` Repetitive · `2.0+` Monotonous. Each carries one actionable line, and the no-rest-day case gets its own wording.
 - SD of exactly 0 (identical every day) would be infinitely monotonous — capped at 5 so it stays displayable.
-- Rendered by `MonotonyCard` on Today, under the ACWR card. Deliberately a **separate** card: ACWR asks "is your volume jumping?", this asks "is it all the same?".
+- Rendered by `MonotonyCard` on Today (under the ACWR card) and `TrainingBalanceCard` on the web dashboard. Deliberately a **separate** card from ACWR: that asks "is your volume jumping?", this asks "is it all the same?".
+- Trends carries **Training monotony** (line, 1.5 threshold marked) and **Training strain** (bars) per week.
 
 ## Competition phasing (`src/training-plan.ts` + `CompetitionCard`)
 
 Set `Settings.competitionDate` (+ optional `competitionName`) and Today gains a countdown and a phase, counted back from race day: **Base** (12+ wks) → **Build** (7–12) → **Peak** (3–7) → **Taper** (1–3) → **Race week** → race day. Each phase carries a `loadMultiplier` applied to the athlete's **chronic weekly rate** (`LoadForm.chronicEwma`), not to the fixed target — so the suggested weekly load moves with the fitness they've actually built. The taper multipliers drop volume while the copy insists intensity is preserved; that asymmetry is the point, and cutting both is the classic way athletes turn up flat. Hidden entirely when no date is set.
+
+## Competition retrospective (`competitionRetrospective` in `training-plan.ts`)
+
+Once `Settings.competitionDate` is in the past, the Today card stops counting down and becomes a block report: total and peak week load, **taper ratio** (final two weeks ÷ the rest — under ~0.75 is a real taper, over 0.9 means volume never actually came down), race-week readiness vs the block average, and a one-line verdict. Readiness is passed IN as a callback rather than imported, so `training-plan.ts` stays clear of the readiness dependency chain.
+
+## Morning readiness reminder (`src/notifications.ts`)
+
+⚠️ **`expo-notifications` is the app's only native module again** — it needs an EAS rebuild before it works on-device, and scheduled local notifications are unsupported in Expo Go on Android entirely. Every call fails soft.
+
+It is deliberately a **prompt, not a report**. A scheduled local notification carries a fixed payload set at schedule time; readiness depends on overnight HRV that intervals.icu publishes minutes before the alarm, and nothing of ours is running then to fetch it. Putting a real score in the text would need a background-fetch task (plus a foreground service or push on Android). So it says "the overnight data has synced, go look" and opens the app, which computes live. Gated by `Settings.morningReadinessReminder` + `morningReminderHour`; rescheduled on every Settings save (cancel-then-create, so the time can change without stacking duplicates).
 
 ## Health Snapshot — sleep debt + modeled body battery (`src/health.ts`)
 

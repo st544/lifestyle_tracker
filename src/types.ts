@@ -126,6 +126,13 @@ export interface Settings {
    */
   competitionDate?: string;
   competitionName?: string;
+  /**
+   * Daily morning reminder to check readiness before planning the day.
+   * Requires a native build (expo-notifications); no-ops in Expo Go.
+   */
+  morningReadinessReminder?: boolean;
+  /** Local hour (0-23) the reminder fires. Default 7. */
+  morningReminderHour?: number;
   // One-time migration flag: sleep quality scale changed 1-10 → 1-100.
   sleepQualityMigratedToHundred?: boolean;
   // One-time migration flag: per-session loadScore recomputed under the

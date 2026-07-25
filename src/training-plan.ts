@@ -220,3 +220,136 @@ export function phaseWeeklyTarget(
   if (!phase || chronicWeeklyLoad <= 0) return undefined;
   return Math.round(chronicWeeklyLoad * phase.loadMultiplier);
 }
+
+// --- Competition retrospective ---------------------------------------------
+
+export interface BlockWeek {
+  /** Week-start date (YYYY-MM-DD). */
+  startStr: string;
+  /** Weeks before the competition (0 = race week). */
+  weeksOut: number;
+  load: number;
+  sessions: number;
+  monotony?: number;
+}
+
+export interface CompetitionRetrospective {
+  competitionDate: string;
+  /** Weeks covered, oldest first. */
+  weeks: BlockWeek[];
+  totalLoad: number;
+  peakWeekLoad: number;
+  peakWeeksOut: number;
+  /** Mean weekly load over the block, excluding the final two weeks. */
+  buildAverage: number;
+  /** Mean weekly load over the final two weeks. */
+  taperAverage: number;
+  /**
+   * taperAverage / buildAverage. A real taper lands around 0.5–0.75; near 1.0
+   * means volume was never actually cut.
+   */
+  taperRatio: number;
+  /** Mean readiness across the last 7 days before the competition. */
+  raceWeekReadiness?: number;
+  /** Mean readiness across the whole block, for comparison. */
+  blockReadiness?: number;
+  /** One-line verdict on how the block was executed. */
+  verdict: string;
+}
+
+/**
+ * Summarise a completed training block: what the load actually looked like
+ * week by week, whether the taper was real, and whether the athlete arrived
+ * fresher than they had been.
+ *
+ * Worth having because the taper is the part athletes most often get wrong and
+ * least often check afterwards — "did I actually cut volume, and did it work?"
+ * is answerable only in hindsight, and only if someone keeps the numbers.
+ *
+ * `readinessFor` is injected rather than imported so this module stays free of
+ * the readiness/wellness dependency chain.
+ */
+export function competitionRetrospective(
+  sessions: Session[],
+  competitionDate: string,
+  weeksBack = 12,
+  readinessFor?: (date: string) => number | undefined,
+): CompetitionRetrospective | undefined {
+  if (!competitionDate) return undefined;
+  const compMs = parseDateString(competitionDate).getTime();
+
+  const weeks: BlockWeek[] = [];
+  for (let i = weeksBack - 1; i >= 0; i--) {
+    const endMs = compMs - i * 7 * 86_400_000;
+    const startMs = endMs - 6 * 86_400_000;
+    const startStr = toDateString(new Date(startMs));
+    const inWeek = sessions.filter((s) => {
+      const t = parseDateString(s.date).getTime();
+      return t >= startMs && t <= endMs && isCompletedSession(s);
+    });
+    const load = inWeek.reduce((a, s) => a + (s.loadScore ?? 0), 0);
+    weeks.push({
+      startStr,
+      weeksOut: i,
+      load: Math.round(load),
+      sessions: inWeek.length,
+      monotony: calculateMonotony(sessions, new Date(endMs))?.monotony,
+    });
+  }
+
+  const withLoad = weeks.filter((w) => w.load > 0);
+  if (withLoad.length === 0) return undefined;
+
+  const totalLoad = weeks.reduce((a, w) => a + w.load, 0);
+  const peak = weeks.reduce((best, w) => (w.load > best.load ? w : best), weeks[0]);
+  const build = weeks.filter((w) => w.weeksOut >= 2);
+  const taper = weeks.filter((w) => w.weeksOut < 2);
+  const avg = (xs: BlockWeek[]) =>
+    xs.length ? Math.round(xs.reduce((a, w) => a + w.load, 0) / xs.length) : 0;
+  const buildAverage = avg(build);
+  const taperAverage = avg(taper);
+  const taperRatio = buildAverage > 0 ? taperAverage / buildAverage : 1;
+
+  let raceWeekReadiness: number | undefined;
+  let blockReadiness: number | undefined;
+  if (readinessFor) {
+    const scores: number[] = [];
+    const raceWeek: number[] = [];
+    for (let d = weeksBack * 7; d >= 0; d--) {
+      const date = toDateString(new Date(compMs - d * 86_400_000));
+      const r = readinessFor(date);
+      if (r == null) continue;
+      scores.push(r);
+      if (d <= 7) raceWeek.push(r);
+    }
+    if (scores.length) blockReadiness = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+    if (raceWeek.length) raceWeekReadiness = Math.round(raceWeek.reduce((a, b) => a + b, 0) / raceWeek.length);
+  }
+
+  let verdict: string;
+  if (taperRatio > 0.9) {
+    verdict = 'Volume barely dropped into the competition — that is a missed taper, not a hard block.';
+  } else if (taperRatio < 0.35) {
+    verdict = 'Very deep taper. Sharp, but that much rest can leave you flat if intensity went too.';
+  } else if (raceWeekReadiness != null && blockReadiness != null && raceWeekReadiness >= blockReadiness + 5) {
+    verdict = 'Textbook: volume came down and you arrived measurably fresher than your block average.';
+  } else if (raceWeekReadiness != null && blockReadiness != null && raceWeekReadiness < blockReadiness) {
+    verdict = 'Volume came down but readiness did not recover — look at sleep during race week.';
+  } else {
+    verdict = 'Taper was in a sensible range.';
+  }
+
+  return {
+    competitionDate,
+    weeks,
+    totalLoad,
+    peakWeekLoad: peak.load,
+    peakWeeksOut: peak.weeksOut,
+    buildAverage,
+    taperAverage,
+    taperRatio: Math.round(taperRatio * 100) / 100,
+    raceWeekReadiness,
+    blockReadiness,
+    verdict,
+  };
+}

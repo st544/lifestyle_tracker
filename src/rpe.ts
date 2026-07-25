@@ -272,3 +272,35 @@ export function estimateRpeForBjj(input: {
   return Math.max(1, Math.min(10, Math.round(rpe)));
 }
 
+
+/**
+ * Infer what KIND of BJJ session this was from its HR zone distribution.
+ *
+ * Measured across the athlete's real classes, the share of time at Z4 and above
+ * separates them cleanly — a technique night barely leaves Z1-Z2 while a
+ * sparring-heavy class stacks up threshold time:
+ *
+ *   Jul 13    6% at Z4+   84% Z1   intervals.icu load  47   -> technique
+ *   Jul 08    9% at Z4+   70% Z1   intervals.icu load  74   -> normal
+ *   Jul 24   11% at Z4+   69% Z1   intervals.icu load  82   -> normal
+ *   Jul 20   14% at Z4+   69% Z1   intervals.icu load 104   -> hard sparring
+ *   Jul 15   16% at Z4+   61% Z1   intervals.icu load  77   -> hard sparring
+ *
+ * This is a LABEL, not a load input. Imported BJJ deliberately holds its
+ * subtype multiplier flat (see `calculateLoadScore`) because the HR data has
+ * already priced the intensity in — inferring "hard sparring" FROM heart rate
+ * and then applying a hard-sparring multiplier would count the same signal
+ * twice. Manual entries, which have no HR, keep the full subtype table.
+ *
+ * Returns undefined when there's no usable zone data.
+ */
+export function inferBjjSubtype(zoneTimesSec: number[] | undefined | null): string | undefined {
+  const zones = normalizeZoneTimes(zoneTimesSec);
+  if (!zones || zones.seconds.length < 4) return undefined;
+  const { seconds, total } = zones;
+  // Z4 and above = index 3 onward, for both the 5- and 7-zone shapes.
+  const hardShare = seconds.slice(3).reduce((a, b) => a + b, 0) / total;
+  if (hardShare < 0.07) return 'Technique only';
+  if (hardShare < 0.13) return 'Normal class';
+  return 'Hard sparring';
+}

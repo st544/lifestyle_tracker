@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSize, radius, spacing } from '../theme';
-import { CompetitionPhase, phaseWeeklyTarget } from '../training-plan';
+import { CompetitionPhase, CompetitionRetrospective, phaseWeeklyTarget } from '../training-plan';
 import { InfoModal, InfoSection, infoStyles } from './InfoModal';
 import * as haptics from '../haptics';
 
@@ -13,6 +13,8 @@ interface Props {
   chronicWeeklyLoad: number;
   /** Completed load so far this week. */
   weekLoad: number;
+  /** Block summary — supplied once the competition date has passed. */
+  retrospective?: CompetitionRetrospective;
   onPress?: () => void;
 }
 
@@ -26,7 +28,7 @@ interface Props {
  * it scales with the shape they're actually in.
  */
 export function CompetitionCard({
-  phase, competitionName, chronicWeeklyLoad, weekLoad, onPress,
+  phase, competitionName, chronicWeeklyLoad, weekLoad, retrospective, onPress,
 }: Props) {
   const [infoOpen, setInfoOpen] = useState(false);
   const suggested = phaseWeeklyTarget(phase, chronicWeeklyLoad);
@@ -65,7 +67,31 @@ export function CompetitionCard({
           )}
         </View>
 
-        {pct != null && (
+        {retrospective ? (
+          <View style={styles.retro}>
+            <View style={styles.retroRow}>
+              <RetroStat label="Block load" value={retrospective.totalLoad.toLocaleString()} />
+              <RetroStat label="Peak week" value={retrospective.peakWeekLoad.toLocaleString()} />
+              <RetroStat
+                label="Taper"
+                value={`${Math.round(retrospective.taperRatio * 100)}%`}
+                color={retrospective.taperRatio > 0.9 ? colors.warn : colors.success}
+              />
+              {retrospective.raceWeekReadiness != null && (
+                <RetroStat
+                  label="Race-wk ready"
+                  value={String(retrospective.raceWeekReadiness)}
+                  color={
+                    retrospective.blockReadiness != null &&
+                    retrospective.raceWeekReadiness >= retrospective.blockReadiness
+                      ? colors.success : colors.warn
+                  }
+                />
+              )}
+            </View>
+            <Text style={styles.retroVerdict}>{retrospective.verdict}</Text>
+          </View>
+        ) : pct != null && (
           <>
             <View style={styles.track}>
               <View style={[styles.fill, { width: `${Math.min(100, pct)}%`, backgroundColor: phase.color }]} />
@@ -119,6 +145,15 @@ export function CompetitionCard({
   );
 }
 
+function RetroStat({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <View style={styles.retroStat}>
+      <Text style={[styles.retroVal, color ? { color } : null]}>{value}</Text>
+      <Text style={styles.retroLabel}>{label}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface, borderRadius: radius.lg,
@@ -146,4 +181,11 @@ const styles = StyleSheet.create({
   trackCaption: { color: colors.textFaint, fontSize: fontSize.xs, marginTop: -2 },
 
   focus: { color: colors.textDim, fontSize: fontSize.sm, lineHeight: 18 },
+
+  retro: { gap: spacing.sm },
+  retroRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  retroStat: { alignItems: 'center', flex: 1 },
+  retroVal: { color: colors.text, fontSize: fontSize.lg, fontWeight: '800' },
+  retroLabel: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2 },
+  retroVerdict: { color: colors.text, fontSize: fontSize.sm, lineHeight: 18, fontWeight: '600' },
 });

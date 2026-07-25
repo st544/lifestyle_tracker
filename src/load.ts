@@ -179,6 +179,15 @@ function runTerrainMultiplier(subtype?: string): number {
 
 // --- Per-activity tables ---------------------------------------------------
 
+/**
+ * Subtype multiplier applied to IMPORTED BJJ — fixed at the "normal class"
+ * value. See the note in `calculateLoadScore`: the subtype of an import is
+ * inferred from the same HR zones that already drive the intensity multiplier,
+ * so it must not scale load as well. ZONE_REFERENCE.BJJ was calibrated with
+ * this constant in place.
+ */
+const BJJ_IMPORT_BASE = 1.10;
+
 /** BJJ stress multiplier by subtype (new names + legacy-name fallthrough). */
 function bjjMultiplier(subtype?: string): number {
   switch (subtype) {
@@ -401,7 +410,15 @@ export function calculateLoadScore(
       if (cals != null && hrMult != null) {
         // v7 imported path: HR zone distribution is the effort signal; RPE is
         // a near-neutral nudge on top of it.
-        return Math.round(cals * baseMult * hrMult * importedRpeNudge(s.intensity));
+        //
+        // The subtype multiplier is deliberately held at BJJ_IMPORT_BASE rather
+        // than read from `s.subtype`. Since v8 the subtype of an import is
+        // itself INFERRED from these same zone times (`inferBjjSubtype`), so
+        // letting it also scale the load would count one signal twice — a hard
+        // class would get both a higher HR multiplier and a hard-sparring
+        // multiplier. The subtype stays a label; HR sets the intensity. This is
+        // the same rule imported runs follow with `runTerrainMultiplier`.
+        return Math.round(cals * BJJ_IMPORT_BASE * hrMult * importedRpeNudge(s.intensity));
       }
       if (cals != null) {
         // Manual path: no HR to read, so RPE carries effort at full weight.

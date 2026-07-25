@@ -764,3 +764,28 @@ th.sortable--active { color: var(--color-text, #f2f4f7); }
   .dashboard__top { grid-template-columns: 1fr; }
   .totals-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* --- Training balance + competition cards (mirror the phone) --- */
+.balance__scale {
+  display: flex; height: 10px; border-radius: 999px; overflow: hidden;
+  position: relative; margin: 10px 0 4px;
+}
+.balance__scale > span { display: block; height: 100%; }
+.balance__marker {
+  position: absolute; top: -3px; width: 3px; height: 16px; margin-left: -1.5px;
+  background: var(--color-text); border-radius: 2px;
+}
+.balance__stats { display: flex; justify-content: space-between; margin: 10px 0 6px; }
+.balance__stat { display: flex; flex-direction: column; align-items: center; flex: 1; }
+.balance__stat b { font-size: 1.15rem; font-weight: 800; color: var(--color-text); }
+.balance__stat span { font-size: 0.72rem; color: var(--color-textDim); margin-top: 2px; }
+.balance__advice { font-size: 0.85rem; font-weight: 700; line-height: 1.35; margin: 6px 0 0; }
+.balance__note { font-size: 0.75rem; color: var(--color-textFaint); line-height: 1.4; margin: 6px 0 0; }
+.comp__count { display: flex; justify-content: space-between; align-items: baseline; margin-top: 8px; }
+.comp__count strong { font-size: 1.35rem; font-weight: 900; }
+.comp__count span { font-size: 0.8rem; color: var(--color-textDim); }
+.comp__track {
+  height: 8px; border-radius: 999px; background: var(--color-surfaceAlt);
+  overflow: hidden; margin-top: 8px;
+}
+.comp__track > span { display: block; height: 100%; }

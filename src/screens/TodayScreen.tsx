@@ -21,7 +21,7 @@ import { AcwrCard } from '../components/AcwrCard';
 import { HealthSnapshotCard } from '../components/HealthSnapshotCard';
 import { CompetitionCard } from '../components/CompetitionCard';
 import { MonotonyCard } from '../components/MonotonyCard';
-import { calculateMonotony, competitionPhase } from '../training-plan';
+import { calculateMonotony, competitionPhase, competitionRetrospective } from '../training-plan';
 import { PlannedSessionModal } from '../components/PlannedSessionModal';
 import {
   getSessions, getSettings, seedDefaultsIfEmpty, updateSession, deleteSession,
@@ -195,6 +195,16 @@ export default function TodayScreen() {
   // sits relative to a target competition (both no-op without the data).
   const monotony = calculateMonotony(sessions, new Date());
   const phase = competitionPhase(settings.competitionDate, today);
+  // Once the event is behind you the card becomes a block report instead of a
+  // countdown — the taper is the part worth reviewing afterwards.
+  const retro = phase?.key === 'past' && settings.competitionDate
+    ? competitionRetrospective(
+        sessions, settings.competitionDate, 12,
+        (d) => calculateReadiness(
+          d, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+        ).score,
+      )
+    : undefined;
 
   const { startStr, endStr } = weekRange(new Date(), settings.weekStartsOn);
   const weekSessions = sessions.filter((s) => isInRange(s.date, startStr, endStr));
@@ -370,6 +380,7 @@ export default function TodayScreen() {
               competitionName={settings.competitionName}
               chronicWeeklyLoad={loadFormToday.chronicEwma}
               weekLoad={weekly.completedLoad}
+              retrospective={retro}
               onPress={() => nav.navigate('Settings')}
             />
           </FadeInView>
