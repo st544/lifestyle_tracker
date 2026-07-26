@@ -18,7 +18,7 @@
     "android": {
       "package": "com.example.trainingcalendar",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
+        "foregroundImage": "./assets/icon-foreground.png",
         "backgroundColor": "#0B0F14"
       }
     },
