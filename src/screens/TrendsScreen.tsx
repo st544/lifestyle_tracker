@@ -130,11 +130,6 @@ export default function TrendsScreen() {
     },
   ];
 
-  const strainData: BarPoint[] = weekly.map((w, i) => ({
-    label: w.label,
-    value: monotonyWeekly[i]?.strain ?? 0,
-  }));
-
   const loadData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.load }));
   const sessionsData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.sessions }));
 
@@ -331,19 +326,11 @@ export default function TrendsScreen() {
           />
           <LineChart
             title="Training monotony"
-            subtitle="Load spread across the week — 1.5+ means hard and easy days look alike"
+            subtitle="1.5+ = hard and easy days look alike"
             series={monotonySeries}
             height={200}
             targetLeft={1.5}
             emptyMessage="Log a couple of weeks to see how evenly your load is spread."
-          />
-          <BarChart
-            title="Training strain"
-            subtitle="Weekly load x monotony — a lot of work, all of it the same"
-            data={strainData}
-            color={colors.warn}
-            format={(v) => String(Math.round(v))}
-            emptyMessage="Needs a week of completed sessions."
           />
           <BarChart
             title="Sessions per week"

@@ -169,7 +169,8 @@ const styles = StyleSheet.create({
   metaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.md,
+    alignItems: 'center',   // the HR chip is a View among Text siblings; without
+    gap: spacing.md,        // this it stretches and sits above the text baseline
     marginTop: 2,
   },
   meta: {

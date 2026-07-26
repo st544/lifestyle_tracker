@@ -139,13 +139,6 @@ export default function WeekScreen() {
     () => calculateLoadForm(sessions, dailyLogs, displayedWeek.end),
     [sessions, dailyLogs, displayedWeek.end],
   );
-  // Second, ALWAYS-rolling reading: acute = last 7 days from today,
-  // regardless of which week is displayed above.
-  const loadFormToday = useMemo(
-    () => calculateLoadForm(sessions, dailyLogs, new Date()),
-    [sessions, dailyLogs],
-  );
-
   const completed = weekSessions.filter(isCompletedSession);
   const planned = weekSessions.filter((s) => s.status === 'Planned');
 
@@ -261,8 +254,8 @@ export default function WeekScreen() {
         weekLoad={weekly.completedLoad}
       />
 
-      {/* ACWR / Load form — always the rolling last-7-days reading through today */}
-      <AcwrCard loadForm={loadFormToday} title="Load form (ACWR) — last 7 days" />
+      {/* The rolling last-7-days ACWR reading lives on Today only — showing it
+          here as well duplicated the same card on one screen. */}
 
       <Card style={styles.mealPrepCard}>
         <View style={styles.mealPrepRow}>

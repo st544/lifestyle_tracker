@@ -144,7 +144,7 @@ export function LineChart({
     <View style={styles.card}>
       {title ? (
         <View style={styles.header}>
-          <View>
+          <View style={styles.headerText}>
             <Text style={styles.title}>{title}</Text>
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
           </View>
@@ -343,9 +343,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'space-between',
     alignItems: 'flex-start', marginBottom: spacing.sm, gap: spacing.md,
   },
+  // flexShrink lets a long subtitle wrap instead of shoving the legend past
+  // the card edge; the legend keeps its intrinsic width.
+  headerText: { flexShrink: 1, flexGrow: 1 },
   title: { color: colors.text, fontSize: fontSize.md, fontWeight: '700' },
   subtitle: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2 },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' },
+  legend: {
+    flexDirection: 'row', flexWrap: 'wrap', gap: 8,
+    justifyContent: 'flex-end', flexShrink: 0,
+  },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendText: { color: colors.textDim, fontSize: 10, fontWeight: '600' },
