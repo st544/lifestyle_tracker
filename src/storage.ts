@@ -690,9 +690,13 @@ export async function migrateSleepQualityIfNeeded(): Promise<void> {
  * returns SEVEN HR zones rather than the five v6/v7 assumed. Measured BJJ
  * sessions sit at raw IF 0.68 (61-84% of the class in Z1 — that IS the sport),
  * so the old 0.85 reference had every class scoring ~17% below its own calorie
- * baseline. See the ZONE_REFERENCE comment in load.ts.
+ * baseline. See the ZONE_REFERENCE comment in load.ts;
+ * v9 = Run reference corrected 1.05 -> 0.95. The interim 1.05 was set to the
+ * midpoint of two hard sampled runs, which made a run spending 56% of its time
+ * at Z4+ score x0.99 — "an ordinary run". The reference for running has to be
+ * a steady aerobic run, not the mean of whatever was sampled.
  */
-export const CURRENT_LOAD_MODEL_VERSION = 8;
+export const CURRENT_LOAD_MODEL_VERSION = 9;
 
 /**
  * Recompute every session's `loadScore` under the current load model whenever

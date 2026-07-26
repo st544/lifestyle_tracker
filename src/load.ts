@@ -97,15 +97,25 @@ export function zoneIntensityFactor(zoneTimesSec?: number[]): number | undefined
  * against the old 0.85 reference every class scored ×0.83, i.e. ~17% under its
  * own calorie baseline, permanently.
  *
- * Run is set to 1.05 rather than the measured 1.142: both sampled runs were
- * hard (85% and 88% of max HR), so their mean is not a "typical" run. 1.05 is
- * the steady Z3-ish anchor, which puts the easier of the two at ×0.99 and the
- * harder at ×1.20 — the discrimination we actually want. Revisit once there
- * are genuinely easy runs in the sample.
+ * The two references are chosen on DIFFERENT principles, deliberately:
+ *
+ *   BJJ  = the measured mean (0.68). A class is a repeated unit with a stable
+ *          structure, so the average class IS the typical one and should read
+ *          exactly 1.00.
+ *   Run  = a steady aerobic run (0.95), NOT the measured mean of 1.14. Running
+ *          sessions are varied by design - easy, tempo, intervals, long - so
+ *          the anchor has to be the steady end of that spectrum rather than
+ *          whatever happened to be sampled. This athlete only runs short and
+ *          hard, and their runs SHOULD therefore read above neutral.
+ *
+ * 0.95 was itself a correction. An interim value of 1.05 made the 6/28 run -
+ * 56% of its time at Z4 or above, 85% of max HR - score x0.99, i.e. "an
+ * ordinary run", which is plainly wrong. At 0.95 it reads x1.09 and the harder
+ * 7/22 run reads x1.30. Revisit if genuinely easy runs enter the sample.
  */
 const ZONE_REFERENCE: Partial<Record<SessionType, number>> = {
   BJJ: 0.68,
-  Run: 1.05,
+  Run: 0.95,
 };
 
 /** Bounds on how far HR alone can move a session's load. */
@@ -517,6 +527,8 @@ export interface HrLoadImpact {
   reference: number;
   /** How much the RPE nudge moved it, in load points (signed). */
   rpeDeltaLoad: number;
+  /** The RPE nudge itself as a plain multiplier, e.g. 1.01. */
+  rpeMultiplier: number;
 }
 
 /**
@@ -545,6 +557,7 @@ export function hrLoadImpact(
     actualLoad,
     deltaLoad: actualLoad - baselineLoad,
     multiplier,
+    rpeMultiplier: importedRpeNudge(s.intensity),
     rawZoneIntensity: raw,
     reference: ZONE_REFERENCE[s.type] ?? 1.0,
     rpeDeltaLoad: actualLoad - withoutRpe,

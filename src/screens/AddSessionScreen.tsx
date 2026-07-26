@@ -451,7 +451,7 @@ export default function AddSessionScreen() {
               <Text style={styles.label}>
                 Intensity · RPE {intensity}
                 {hrImpact
-                  ? ' (set from HR · barely affects load)'
+                  ? ` · from HR · ×${hrImpact.rpeMultiplier.toFixed(2)} on load`
                   : (type === 'Run' || type === 'Hiking') ? ' (used if no calories)' : ''}
               </Text>
               {intensityRow}
