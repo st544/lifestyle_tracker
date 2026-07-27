@@ -4,6 +4,7 @@ import {
   CartesianGrid, Tooltip, ReferenceLine,
 } from 'recharts';
 import { useStore } from '../data/StoreContext';
+import { FitnessChart } from '../components/FitnessChart';
 import { calculateWeeklyLoad } from '@app/load';
 import { calculateLoadForm } from '@app/load-form';
 import { calculateReadiness } from '@app/readiness';
@@ -108,6 +109,13 @@ export function Trends() {
           </button>
         ))}
       </div>
+
+      <ChartCard
+        title="Fitness · Fatigue · Form"
+        subtitle="42-day vs 7-day EWMA of training load — counts every session, including the lifting Garmin never sees"
+      >
+        <FitnessChart sessions={store.sessions} weeks={rangeWeeks} />
+      </ChartCard>
 
       <ChartCard title="Weekly load" subtitle={`Load points per week · target ${target} (dashed)`}>
         <ResponsiveContainer width="100%" height={220}>

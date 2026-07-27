@@ -789,3 +789,33 @@ th.sortable--active { color: var(--color-text, #f2f4f7); }
   overflow: hidden; margin-top: 8px;
 }
 .comp__track > span { display: block; height: 100%; }
+
+/* --- Fitness / Fatigue / Form chart --- */
+.fitness { display: grid; grid-template-columns: 1fr 140px; gap: 16px; align-items: start; }
+.fitness__charts { min-width: 0; }
+.fitness__readout {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px; border-radius: 10px; background: var(--color-surfaceAlt);
+}
+.fitness__stat { display: flex; flex-direction: column; }
+.fitness__stat-label {
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--color-textDim);
+}
+.fitness__stat b { font-size: 1.4rem; font-weight: 800; line-height: 1.1; }
+.fitness__zone {
+  font-size: 0.85rem; font-weight: 800; letter-spacing: .03em;
+  padding-top: 6px; border-top: 1px solid var(--color-border);
+}
+.fitness__meaning {
+  margin: 0; font-size: 0.72rem; line-height: 1.4; color: var(--color-textDim);
+}
+.chart-empty {
+  margin: 0; padding: 24px 0; text-align: center;
+  font-size: 0.85rem; color: var(--color-textDim);
+}
+@media (max-width: 720px) {
+  .fitness { grid-template-columns: 1fr; }
+  .fitness__readout { flex-direction: row; flex-wrap: wrap; align-items: baseline; }
+  .fitness__meaning { flex-basis: 100%; }
+}

@@ -44,6 +44,7 @@ Primary user journey:
     ├── theme.ts               # colors, typeColors, typeIcons, zelda palette, rupeePalette
     ├── defaults.ts            # TYPE_DEFAULTS, QUICK_ADD_TYPES, ALL_TYPES
     ├── dates.ts               # weekRange, toDateString, formatTime, etc.
+    ├── fitness.ts             # Fitness/Fatigue/Form (Banister PMC): 42-day vs 7-day EWMA of daily load + Friel TSB zones. See the section below — this is NOT the same thing as load-form.ts's ACWR
     ├── training-plan.ts       # Foster monotony/strain (`calculateMonotony`, `monotonyBand`) + competition phasing (`competitionPhase`, `phaseWeeklyTarget`) + `competitionRetrospective` — the athlete-facing feedback layer
     ├── notifications.ts       # Morning readiness reminder (expo-notifications; NATIVE — needs an EAS rebuild). Not pure; fails soft everywhere
     ├── num.ts                 # `clamp` + `round1` — shared numeric helpers. Both had drifted into several private copies; one home means one definition
@@ -129,7 +130,7 @@ Primary user journey:
 ├── scripts/
 │   ├── build-icon.mjs          # SOURCE OF TRUTH for the app icon — regenerates assets/icon.png (full-bleed), icon-foreground.png (transparent, Android adaptive layer) and icon.svg from ~12 lines of geometry. Run `node scripts/build-icon.mjs` after any change; never hand-edit the PNGs
 │   ├── dump-icu.mjs            # dumps raw intervals.icu payloads to icu-dump/ (gitignored) — how the load model gets calibrated against live data
-│   ├── check-pure-core.mjs     # guards that the 16 shared pure modules stay RN/expo-free (web/ imports them directly) — `health` + `num` + `training-plan` added alongside types/dates/load/load-form/hrv/wellness/readiness/rpe/csv/theme/messages/merge/defaults
+│   ├── check-pure-core.mjs     # guards that the 17 shared pure modules stay RN/expo-free (web/ imports them directly) — `health` + `num` + `training-plan` + `fitness` added alongside types/dates/load/load-form/hrv/wellness/readiness/rpe/csv/theme/messages/merge/defaults
 │   └── merge.test.ts           # unit tests for src/merge.ts's LWW + resurrection-guard reconciliation
 └── web/                        # Vite + React + TS dashboard — separate npm project, NOT part of the Expo bundle
     ├── package.json  vite.config.ts  tsconfig.json  index.html
@@ -293,6 +294,20 @@ Four weeks of the owner's actual Garmin export (HRV Status, Sleep, Activities) p
 - **Load vs Garmin Aerobic TE correlates ≈ 0 — and that is correct.** TE is a saturating 0–5 *intensity* scale: a 29-minute hard run and a 2-hour BJJ class both score ~3.5–3.8. Load measures total stress, so a 2:15 BJJ session outscoring a 29-minute run is the intended behaviour. **Do not "fix" load to track TE.** (Related: Garmin rated the 25.6 mi / 4,249 ft hike TE **2.1** — low, because average HR was 103. The hiking model's structural premium is what accounts for a cost TE deliberately ignores.)
 - **ACWR is near-useless for this athlete.** Real weeks read 0.88 / 1.19 / 1.23 adjusted — "Optimal" every time. That isn't a bug; it's what ACWR does when weekly volume is consistent, which is what a disciplined athlete's volume looks like. It's why the training-balance card below exists.
 
+## Fitness / Fatigue / Form (`src/fitness.ts`) — WEB DASHBOARD ONLY
+
+The Banister impulse-response model, the same one intervals.icu draws: **Fitness (CTL)** = 42-day EWMA of daily load, **Fatigue (ATL)** = 7-day EWMA, **Form (TSB)** = the difference.
+
+**Do not conflate this with `load-form.ts`.** Both are EWMAs of daily load, but ACWR is a *ratio* over 7/28 days asking "is my volume jumping?", while this is a *difference* over 7/42 days asking "am I fresh?". An athlete can sit at a perfect ACWR while deeply negative on Form — precisely the state you don't want on competition day. Two modules on purpose.
+
+**Why the app computes this rather than just reading intervals.icu's:** intervals.icu only sees what Garmin records. This athlete's lifting is never HR-tracked and the strap isn't always worn — **122 of 133 logged sessions are manual**. Over Jul 16-19 2026 they lifted, did sauna + cold plunge, and did a BJJ + rock-climbing day worth **1,053 load points**; intervals.icu recorded **zero** for all four days and drew a rest block. Measured against the real export, the app reads **Fitness 42.5 where intervals.icu says 20.7** — roughly double, because it counts the training intervals.icu cannot see. ⚠️ **That gap is the feature. Do not "fix" it.**
+
+- **`LOAD_POINTS_PER_TSS = 10`** is the one estimated number — app load points run ~10× the TSS-style units Friel's zones assume. Derived from `icu_training_load` on the nine HR-tracked sessions in the 2026-07-25 dump (ratios 9.6–12.0, mean ~10.5); the 25-mile hike is excluded at 35.2 because its structural premium is deliberately a cost HR-only scoring ignores. Tune it in one line.
+- **Friel TSB zones**: `> +25` Transition · `+5..+25` Fresh · `−10..+5` Grey Zone · `−30..−10` **Optimal** · `< −30` High Risk. Note the counter-intuitive part: *Optimal is negative* — absorbing more than you've recovered from is where fitness is built. Positive Form is for competing.
+- `calculateFitnessSeries()` walks the whole history in **ONE pass** and returns the series; callers slice a window. Do not call it per displayed day — `Trends.tsx` already calls `calculateLoadForm` once per week (each re-walking history) and that quadratic pattern shouldn't spread.
+- **Rendered only by `web/src/components/FitnessChart.tsx`** (mounted at the top of the web Trends view). No phone screen uses it; the module is shared so a phone chart later needs no rewrite.
+- The chart's axes scale to the **95th percentile, not the max** — one 25-mile hike spikes fatigue past 150 and form past −115, which would squash ten months of ordinary training into a sliver and shrink the ±30 zone bands to nothing. The rare extreme clips off the top by design.
+
 ## Training balance — Foster monotony & strain (`src/training-plan.ts`)
 
 Answers the question ACWR structurally cannot: **does your week have any easy days in it?** Training 500 points daily for seven days and training 1,750 twice with five days off are the same weekly total and the same ACWR — but only one contains recovery. Foster's work ties illness and stagnation to monotony and strain rather than to volume.
@@ -414,7 +429,7 @@ The owner **deliberately retired** the "local-first, AsyncStorage only, no backe
   - **Year**: 12-month wellness heatmap; hovering a day shows a **fixed floating tooltip** (position: fixed — deliberately never reflows the page; owner explicitly complained about layout shift, do not regress); clicking opens `DayPanel`, a fixed right drawer with the day's scores/log/sessions + that week's summary (‹ › steppers, Escape closes); its log grid includes Steps / SpO2 / VO2max.
   - **Trends** (recharts) — Weekly load, **Acute vs chronic load** (EWMA weekly rates, `zelda.rupeeBlue`/`rupeePurple`), **Training readiness** (weekly avg of `calculateReadiness`, 70 dashed threshold), HRV, Sleep duration, Miles per week, **Steps**. The three new charts mirror the phone's by importing the same pure modules — **parity is by construction, not by re-implementation**; keep it that way. **Sessions** table w/ CSV export (unchanged from Phase 1).
 
-  Imports the pure logic **directly from `src/`** via a `@app` Vite alias — no monorepo restructuring; `src/` stays exactly where it is. Pure-module set (RN-free, verified): `types, dates, load, load-form, hrv, wellness, readiness, rpe, csv, theme, messages, merge, defaults, health, num, training-plan` — guarded by `scripts/check-pure-core.mjs`. `theme-vars.ts` publishes `src/theme.ts` colors as `--color-*` CSS custom properties (don't hardcode palette values in web UI). `vite.config.ts` honors a `PORT` env var. Launch via `.claude/launch.json` (`web-dashboard`, autoPort) or `npm run web:dev` at the repo root.
+  Imports the pure logic **directly from `src/`** via a `@app` Vite alias — no monorepo restructuring; `src/` stays exactly where it is. Pure-module set (RN-free, verified): `types, dates, load, load-form, hrv, wellness, readiness, rpe, csv, theme, messages, merge, defaults, health, num, training-plan, fitness` — guarded by `scripts/check-pure-core.mjs`. `theme-vars.ts` publishes `src/theme.ts` colors as `--color-*` CSS custom properties (don't hardcode palette values in web UI). `vite.config.ts` honors a `PORT` env var. Launch via `.claude/launch.json` (`web-dashboard`, autoPort) or `npm run web:dev` at the repo root.
   > **Metro-config gotcha (fixed in Phase 1):** the naive blockList pattern `/web[\/\\].*/` matches "web" as a path segment ANYWHERE (e.g. `node_modules/react-native-reanimated/src/layoutReanimation/web/`), breaking the Android bundle. `metro.config.js` anchors the pattern to the escaped absolute repo root instead. If Metro ever fails to resolve a module with "web" or "worker" in its path, check this first.
   - **Write-back (Phase 3, shipped):** `SessionEditor`/`DailyLogEditor` (modals, `web/src/components/`) create/edit Sessions and DailyLogs — reachable via "+ Add session" / clickable rows in `SessionsTable`, "Edit log" on `WellnessCard`, and an add/edit pair inside `DayPanel`. Saving calls `StoreContext.upsertSession`/`upsertDailyLog` (local mutation) then `pushToCloud()` (`web/src/data/cloudPush.ts`: GET remote → `mergeStores` via `@app/merge` → CAS PUT, bounded retry on 409). **Web still never deletes anything, anywhere** (constraint 6) — only Sessions/DailyLogs are editable, not Templates/FoodEntries/Recipes/Settings.
 - **`worker/`** — Cloudflare Worker + KV: `GET/PUT /store`, one JSON blob (the `exportAllAsJson()` payload), bearer token, `rev` + `If-Match` compare-and-swap, CORS, 4MB body cap. **Shipped (Phase 2)** — `worker/src/index.ts`. GET also returns `updatedAt` (needed by the web pull UI). Verified locally via `wrangler dev` only; not yet deployed — deploy steps in README §3.
@@ -488,7 +503,7 @@ npx expo start -c           # -c clears Metro cache (always do this after babel 
 ```bash
 npx tsc --noEmit                      # root (mobile only; web/ + worker/ excluded)
 cd web && npx tsc --noEmit            # web has its own tsconfig
-node scripts/check-pure-core.mjs      # 16 pure modules must stay RN/expo-free
+node scripts/check-pure-core.mjs      # 17 pure modules must stay RN/expo-free
 npx tsx scripts/merge.test.ts         # LWW + resurrection-guard reconciliation
 npx expo export --platform android    # catches bundler/Metro breakage
 ```
