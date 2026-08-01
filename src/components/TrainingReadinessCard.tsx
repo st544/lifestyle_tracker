@@ -54,8 +54,14 @@ export function TrainingReadinessCard({
   const sleepActual = readiness.sleepAvg3d != null
     ? `${readiness.sleepAvg3d.toFixed(1)}h${readiness.sleepQualityAvg3d != null ? ` · Q${Math.round(readiness.sleepQualityAvg3d)}` : ''} avg 3d`
     : 'no data';
-  const loadActual = readiness.weeklyLoadAbsolute != null
-    ? `${Math.round(readiness.weeklyLoadAbsolute)}${readiness.weeklyLoadPercent != null ? ` · ${Math.round(readiness.weeklyLoadPercent)}% of wk` : ''}`
+  // The old subtitle read "{load} · {n}% of wk", which is what made the rating
+  // look like it was scored from weekly projection. It never was — show the
+  // values that actually drive it.
+  const fatigueActual = readiness.formValue != null
+    ? `form ${readiness.formValue > 0 ? '+' : ''}${readiness.formValue}`
+    : 'no baseline yet';
+  const rhythmActual = readiness.consecutiveTrainingDays != null
+    ? `${readiness.consecutiveTrainingDays} day${readiness.consecutiveTrainingDays === 1 ? '' : 's'} on`
     : '';
 
   return (
@@ -95,11 +101,19 @@ export function TrainingReadinessCard({
               actual={sleepActual}
             />
             <Line
-              label="Load Rating"
+              label="Fatigue"
               value={readiness.load}
               trend={readiness.loadTrend}
-              actual={loadActual}
+              actual={fatigueActual}
             />
+            {readiness.rhythm != null && (
+              <Line
+                label="Rhythm"
+                value={readiness.rhythm}
+                trend="flat"
+                actual={rhythmActual}
+              />
+            )}
           </View>
         </View>
 
@@ -138,48 +152,48 @@ export function TrainingReadinessCard({
         accent={band.color}
       >
         <InfoSection>
-          A forward-looking <Text style={infoStyles.bold}>0–100</Text> estimate of how ready
-          you are to train hard today. Each input becomes its own 0–100 rating, then they're
-          blended into the final score. The "rating" is an arbitrary 0–100 scale — not the raw
-          HRV/sleep/load number, which is shown beneath each rating.
+          A <Text style={infoStyles.bold}>0–100</Text> estimate of how much hard training you
+          have capacity for today. Each input becomes its own rating, then they blend.
         </InfoSection>
         <InfoSection heading="Weighting">
           <Text style={infoStyles.body}>
-            <Text style={infoStyles.bold}>Recovery 50% · Sleep 35% · Load 15%.</Text> If an
-            input is missing, it drops out and the others renormalize to fill 100%.
+            <Text style={infoStyles.bold}>Recovery 40% · Sleep 25% · Fatigue 20% · Rhythm 15%.</Text>
+            {' '}A missing input drops out and the rest renormalize.
           </Text>
         </InfoSection>
-        <InfoSection heading="How recovery is scored">
+        <InfoSection heading="Today's drivers">
           <Text style={infoStyles.body}>
-            {isRhr
-              ? 'Your resting HR is compared to your own last 30 days (mean ± standard deviation). '
-              : 'Your HRV is compared to your own last 30 days (log-transformed mean ± standard deviation). '}
-            Today's reading becomes a <Text style={infoStyles.bold}>z-score</Text> — how unusual it is
-            FOR YOU, given your normal day-to-day variability — then maps to 0–100 (at your average ≈
-            88; 1 SD below ≈ 62; 2 SD below ≈ 30). A fixed "-5% = bad" rule would misread naturally
-            noisy or naturally steady baselines; a personal z-score doesn't.
+            {isRhr ? 'Resting HR' : 'HRV'} vs your own 42-day normal
             {readiness.recoveryZ != null
-              ? `\n\nToday: z = ${readiness.recoveryZ >= 0 ? '+' : ''}${readiness.recoveryZ.toFixed(2)}.`
+              ? `: z = ${readiness.recoveryZ >= 0 ? '+' : ''}${readiness.recoveryZ.toFixed(2)}`
               : ''}
+            {readiness.hrvSlope != null && readiness.hrvSlope <= -0.05
+              ? `, and trending DOWN (${readiness.hrvSlope.toFixed(2)} SD/day) — direction counts, not just level`
+              : readiness.hrvSlope != null && readiness.hrvSlope >= 0.05
+                ? `, and trending up (+${readiness.hrvSlope.toFixed(2)} SD/day)`
+                : ''}
+            {'.'}
             {readiness.rhrModifier != null && readiness.rhrModifier > 0
-              ? ` Resting HR is unusually elevated → −${readiness.rhrModifier} pts (independent strain evidence even when HRV looks fine).`
+              ? ` Resting HR unusually elevated → −${readiness.rhrModifier}.`
               : ''}
-            {'\n'}With fewer than 5 readings in 30 days it falls back to a simple baseline comparison.
+            {readiness.formValue != null
+              ? `
+
+Form ${readiness.formValue > 0 ? '+' : ''}${readiness.formValue} (fitness − fatigue).`
+              : ''}
+            {readiness.consecutiveTrainingDays != null
+              ? ` ${readiness.consecutiveTrainingDays} consecutive training day${readiness.consecutiveTrainingDays === 1 ? '' : 's'}.`
+              : ''}
+            {readiness.yesterdayKicker != null && readiness.yesterdayKicker > 0
+              ? ` Yesterday was unusually big → −${readiness.yesterdayKicker}.`
+              : ''}
           </Text>
         </InfoSection>
-        <InfoSection heading="Sleep Rating">
-          Average of the last 3 nights. 7–9.5h scores 100; shorter or much longer drops it.
-          Blended 60/40 with your sleep-quality score when available.
-        </InfoSection>
-        <InfoSection heading="Load Rating">
+        <InfoSection heading="Why negative Form is normal">
           <Text style={infoStyles.body}>
-            Your <Text style={infoStyles.bold}>EWMA ACWR</Text> (acute:chronic workload ratio, completed
-            sessions only — planning a hard week doesn't lower today). 0.8–1.3 is the productive sweet
-            spot (100); overreaching and spikes are penalized progressively.
-            {readiness.loadAcwr != null ? ` Today's ratio: ${readiness.loadAcwr.toFixed(2)}.` : ''}
-            {readiness.yesterdayKicker != null && readiness.yesterdayKicker > 0
-              ? ` Yesterday was an unusually big day → −${readiness.yesterdayKicker} pts this morning (hard days cost readiness before HRV/sleep even react).`
-              : ''}
+            The fitness chart calls −10 to −30 "Optimal" because that is where fitness is built.
+            Here the same value LOWERS readiness. Both are right: it is where you adapt, and where
+            you have least capacity today.
           </Text>
         </InfoSection>
       </InfoModal>

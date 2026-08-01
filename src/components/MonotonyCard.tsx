@@ -12,9 +12,15 @@ interface Props {
   windowLabel?: string;
 }
 
-/** Where the marker sits on a 0.5 → 3.0 monotony scale. */
-const MARKER_MIN = 0.5;
-const MARKER_MAX = 3.0;
+/**
+ * The gauge plots the monotony INDEX, not raw monotony — raw monotony mostly
+ * measures how many days you train (a flat 6-day week scores 2.45 whatever the
+ * loads), so a fixed scale condemns any high-frequency athlete. The index is
+ * actual / flat-week-equivalent, so 1.0 always means "as flat as this many
+ * training days can be", whether that's 4 days or 7.
+ */
+const MARKER_MIN = 0.4;
+const MARKER_MAX = 1.3;
 
 /**
  * Training monotony + strain (Foster).
@@ -30,7 +36,7 @@ export function MonotonyCard({ monotony, windowLabel = 'last 7 days' }: Props) {
   const { band } = monotony;
 
   const markerPct = Math.max(0, Math.min(100,
-    ((monotony.monotony - MARKER_MIN) / (MARKER_MAX - MARKER_MIN)) * 100,
+    ((monotony.monotonyIndex - MARKER_MIN) / (MARKER_MAX - MARKER_MIN)) * 100,
   ));
 
   return (
@@ -48,22 +54,26 @@ export function MonotonyCard({ monotony, windowLabel = 'last 7 days' }: Props) {
 
       {/* Monotony scale: low (varied) → high (grinding) */}
       <View style={styles.scale}>
-        <View style={[styles.seg, { backgroundColor: '#2FE6FF', flex: 3 }]} />
-        <View style={[styles.seg, { backgroundColor: '#39FF6A', flex: 7 }]} />
-        <View style={[styles.seg, { backgroundColor: '#FFE93D', flex: 5 }]} />
-        <View style={[styles.seg, { backgroundColor: '#FF2D6B', flex: 10 }]} />
+        <View style={[styles.seg, { backgroundColor: '#2FE6FF', flex: 30 }]} />
+        <View style={[styles.seg, { backgroundColor: '#39FF6A', flex: 20 }]} />
+        <View style={[styles.seg, { backgroundColor: '#FFE93D', flex: 10 }]} />
+        <View style={[styles.seg, { backgroundColor: '#FF2D6B', flex: 30 }]} />
         <View style={[styles.marker, { left: `${markerPct}%` }]} />
       </View>
       <View style={styles.scaleLabels}>
-        <Text style={styles.scaleTick}>0.8</Text>
-        <Text style={styles.scaleTick}>1.5</Text>
-        <Text style={styles.scaleTick}>2.0</Text>
+        <Text style={styles.scaleTick}>0.7</Text>
+        <Text style={styles.scaleTick}>0.9</Text>
+        <Text style={styles.scaleTick}>1.0</Text>
       </View>
 
       <View style={styles.statRow}>
-        <Stat label="Monotony" value={monotony.monotony.toFixed(2)} color={band.color} />
-        <Stat label="Strain" value={monotony.strain.toLocaleString()} />
-        <Stat label="Rest days" value={String(monotony.restDays)} color={monotony.restDays === 0 ? colors.warn : undefined} />
+        <Stat label="Variety" value={monotony.monotonyIndex.toFixed(2)} color={band.color} />
+        <Stat label="Training" value={`${monotony.trainingDays}d`} />
+        <Stat
+          label="Recovery"
+          value={`${monotony.restDays + monotony.activeRecoveryDays}d`}
+          color={monotony.restDays + monotony.activeRecoveryDays === 0 ? colors.warn : undefined}
+        />
         <Stat label="Avg / day" value={monotony.meanDailyLoad.toLocaleString()} />
       </View>
 
@@ -72,10 +82,13 @@ export function MonotonyCard({ monotony, windowLabel = 'last 7 days' }: Props) {
       <InfoModal visible={infoOpen} onClose={() => setInfoOpen(false)} title="Training balance" accent={band.color}>
         <InfoSection heading="What monotony measures">
           <Text style={infoStyles.body}>
-            How similar your days are: average daily load divided by how much it varies. Training the
-            same amount every day scores high; a week with genuine hard days and genuine easy days
-            scores low. Under <Text style={infoStyles.bold}>1.5</Text> is good contrast,{' '}
-            <Text style={infoStyles.bold}>2.0+</Text> means you're grinding one stimulus.
+            Raw monotony mostly measures how OFTEN you train, not how much you vary: a flat six-day
+            week scores 2.45 no matter what the loads are. So this shows the{' '}
+            <Text style={infoStyles.bold}>ratio</Text> of your actual monotony to what a completely
+            flat week of the same {monotony.trainingDays} training days would score
+            ({monotony.expectedMonotony.toFixed(2)}). Under{' '}
+            <Text style={infoStyles.bold}>0.9</Text> means real hard/easy contrast;{' '}
+            <Text style={infoStyles.bold}>1.0</Text> means as flat as it gets.
           </Text>
         </InfoSection>
         <InfoSection heading="Why it matters more than volume">
@@ -98,9 +111,9 @@ export function MonotonyCard({ monotony, windowLabel = 'last 7 days' }: Props) {
           <Text style={infoStyles.body}>
             {monotony.totalLoad.toLocaleString()} points over 7 days, averaging{' '}
             {monotony.meanDailyLoad.toLocaleString()}/day with a spread of ±{monotony.sdDailyLoad.toLocaleString()}
-            {monotony.restDays > 0
-              ? ` and ${monotony.restDays} rest ${monotony.restDays === 1 ? 'day' : 'days'}.`
-              : ' and no full rest day.'}
+            {` across ${monotony.trainingDays} training ${monotony.trainingDays === 1 ? 'day' : 'days'}`}
+            {monotony.activeRecoveryDays > 0 ? `, ${monotony.activeRecoveryDays} active recovery` : ''}
+            {monotony.restDays > 0 ? `, ${monotony.restDays} full rest.` : monotony.activeRecoveryDays > 0 ? '.' : ', no recovery day.'}
           </Text>
         </InfoSection>
       </InfoModal>

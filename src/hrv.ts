@@ -68,12 +68,16 @@ const RHR_SD_FLOOR = 1.0;   // bpm
  * a few days later purely because the baseline had moved to meet it. Garmin
  * anchors its own HRV status on ~90 days for exactly this reason.
  *
- * 60 days is the compromise: long enough that a bad fortnight can't redefine
- * normal, short enough to still track real fitness changes over a season.
- * Windows fall back to whatever history exists (≥ MIN_READINGS), so a new user
- * is unaffected.
+ * 42 days + a MEDIAN centre is the compromise that satisfies both failure modes.
+ * The window is long enough that a bad fortnight can't redefine normal, and the
+ * median means a suppressed block inside the window barely moves the centre at
+ * all — where a mean gets dragged. The 60-day mean this replaces had the
+ * opposite problem: measured 2026-08-01, an HRV of 70 ms after a four-day
+ * decline (84 -> 80 -> 78 -> 73 -> 70), sitting at the very bottom of Garmin's
+ * own 69-91 band, scored z = -0.35, i.e. "completely normal", because July's
+ * suppression (49-62 ms) was still inside the window pulling the mean down.
  */
-export const BASELINE_WINDOW_DAYS = 60;
+export const BASELINE_WINDOW_DAYS = 42;
 
 /** ln(rMSSD) mean ± SD over the trailing `days` window (excludes `today`). */
 export function hrvLnStats(
@@ -135,8 +139,50 @@ function windowStats(
     .filter((v): v is number => typeof v === 'number' && v > 0)
     .map(transform);
   if (vals.length < MIN_READINGS) return undefined;
-  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  // MEDIAN centre, not mean: a multi-week suppression inside the window should
+  // not redefine what "normal" is. Spread stays SD-based (around the median),
+  // since the z-curve downstream is calibrated in SD units.
+  const sorted = [...vals].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const mean = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   const variance = vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length;
   const sd = Math.max(sdFloor, Math.sqrt(variance));
   return { mean, sd, n: vals.length, displayMean: expDisplay ? Math.exp(mean) : mean };
+}
+
+/**
+ * Slope of ln(HRV) over the last `days` logged readings, in SD units per day.
+ *
+ * THE POINT: a z-score is a snapshot and misses direction entirely. On
+ * 2026-08-01 this athlete's HRV had fallen four days straight (84 -> 70) yet
+ * scored z = -0.35 — "normal". Level and trend are different questions and the
+ * model only ever asked the first one.
+ *
+ * Negative = declining = accumulating fatigue. Returns undefined below 3
+ * readings, or without baseline stats to normalise against.
+ */
+export function hrvSlopeZ(
+  logs: DailyLog[],
+  today: string,
+  stats: BiometricStats | undefined,
+  days = 5,
+): number | undefined {
+  if (!stats) return undefined;
+  const cutoff = toDateString(subDays(parseDateString(today), days - 1));
+  const pts = logs
+    .filter((l) => l.date <= today && l.date >= cutoff)
+    .filter((l) => typeof l.hrv === 'number' && l.hrv > 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((l, i) => [i, Math.log(l.hrv as number)] as const);
+  if (pts.length < 3) return undefined;
+
+  // Ordinary least-squares slope, then expressed in SD units so the magnitude
+  // is comparable to the z-score it sits beside.
+  const n = pts.length;
+  const mx = pts.reduce((a, p) => a + p[0], 0) / n;
+  const my = pts.reduce((a, p) => a + p[1], 0) / n;
+  let num = 0, den = 0;
+  for (const [x, y] of pts) { num += (x - mx) * (y - my); den += (x - mx) ** 2; }
+  if (den === 0) return undefined;
+  return (num / den) / stats.sd;
 }

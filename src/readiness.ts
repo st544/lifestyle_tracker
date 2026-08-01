@@ -23,12 +23,13 @@
 
 import { DailyLog, Session } from './types';
 import {
-  hrvLnStats, hrvZ, rhrStats, rhrZ, rollingHrvBaseline, rollingRestingHrBaseline, zToScore,
+  hrvLnStats, hrvSlopeZ, hrvZ, rhrStats, rhrZ, rollingHrvBaseline,
+  rollingRestingHrBaseline, zToScore,
 } from './hrv';
 import { calculateWeeklyLoad, isCompletedSession } from './load';
 import { clamp } from './num';
 import { calculateLoadForm } from './load-form';
-import { loadBalanceFromAcwr } from './wellness';
+import { calculateFitnessSeries } from './fitness';
 import {
   weekRange, isInRange, parseDateString, toDateString,
 } from './dates';
@@ -62,8 +63,16 @@ export interface ReadinessBreakdown {
   rhrModifier?: number;
   /** Points subtracted because yesterday was an unusually hard day (0-8). */
   yesterdayKicker?: number;
-  /** The EWMA ACWR the load component was scored from. */
+  /** The EWMA ACWR, kept for display/context only — it no longer scores anything. */
   loadAcwr?: number;
+  /** Form (fitness − fatigue) that the fatigue component was scored from. */
+  formValue?: number;
+  /** Consecutive days of real training load ending today. */
+  consecutiveTrainingDays?: number;
+  /** Rhythm component score (0-100). */
+  rhythm?: number | null;
+  /** ln(HRV) slope in SD/day over the last 5 days. Negative = declining. */
+  hrvSlope?: number;
 }
 
 export type TrendDirection = 'up' | 'down' | 'flat' | 'unknown';
@@ -184,6 +193,77 @@ function sleepTrendScore(
 }
 
 /**
+ * Form (fitness − fatigue) → 0-100 capacity score.
+ *
+ * REPLACES `loadBalanceFromAcwr`, which returned a flat 100 across the entire
+ * 0.80-1.30 band and so contributed a constant. Form is a difference and moves
+ * continuously.
+ *
+ * ⚠️ The sign convention deliberately differs from the fitness CHART, where
+ * −10 to −30 is labelled "Optimal" because that is where adaptation happens.
+ * Both are correct: deep negative Form is where fitness is BUILT and also where
+ * you have least capacity TODAY. Readiness asks the second question.
+ */
+export function formToScore(form: number): number {
+  const pts: Array<[number, number]> = [
+    [-50, 30], [-30, 50], [-15, 70], [0, 88], [10, 100],
+  ];
+  if (form <= pts[0][0]) return pts[0][1];
+  if (form >= pts[pts.length - 1][0]) return pts[pts.length - 1][1];
+  for (let i = 1; i < pts.length; i++) {
+    if (form <= pts[i][0]) {
+      const [f0, s0] = pts[i - 1];
+      const [f1, s1] = pts[i];
+      return Math.round(s0 + ((form - f0) / (f1 - f0)) * (s1 - s0));
+    }
+  }
+  return 88;
+}
+
+/**
+ * Consecutive days ending at `date` carrying REAL training load.
+ *
+ * Uses the same active-recovery rule as the training-balance card: a day at or
+ * below a quarter of the recent daily mean is recovery, so a sauna day breaks
+ * the streak rather than extending it. Capped at 21 days of lookback.
+ */
+export function consecutiveTrainingDays(sessions: Session[], date: string): number {
+  const endMs = parseDateString(date).getTime();
+  const loadOn = (d: string) => sessions
+    .filter((s) => s.date === d && isCompletedSession(s))
+    .reduce((a, s) => a + (s.loadScore ?? 0), 0);
+
+  // Threshold from the trailing fortnight, so it adapts to the athlete's scale.
+  const recent: number[] = [];
+  for (let i = 0; i < 14; i++) recent.push(loadOn(toDateString(new Date(endMs - i * 86_400_000))));
+  const active = recent.filter((v) => v > 0);
+  const meanActive = active.length ? active.reduce((a, b) => a + b, 0) / active.length : 0;
+  const threshold = meanActive * 0.25;
+
+  let streak = 0;
+  for (let i = 0; i < 21; i++) {
+    const v = loadOn(toDateString(new Date(endMs - i * 86_400_000)));
+    if (v > threshold) streak += 1; else break;
+  }
+  return streak;
+}
+
+/**
+ * Consecutive training days → 0-100. Full credit up to 2 days; a hard floor by
+ * 8+ days on. Training every day is sustainable for a while and then abruptly
+ * is not, so the curve is flat then steep rather than linear.
+ */
+export function consecutiveToScore(days: number): number {
+  if (days <= 2) return 100;
+  if (days <= 4) return 92;
+  if (days <= 5) return 82;
+  if (days <= 6) return 70;
+  if (days <= 7) return 58;
+  if (days <= 9) return 46;
+  return 35;
+}
+
+/**
  * Main entry: compute readiness for `date` (defaults to today) using the user's
  * full daily-log + session history and weekly load target.
  */
@@ -211,6 +291,7 @@ export function calculateReadiness(
   let recoveryRaw: number | undefined;
   let recoveryZ: number | undefined;
   let rhrModifier: number | undefined;
+  let hrvSlope: number | undefined;
 
   const lnStats = hrvLnStats(dailyLogs, date);
   const rStats = rhrStats(dailyLogs, date);
@@ -226,13 +307,23 @@ export function calculateReadiness(
       const z = hrvZ(today.hrv, lnStats);
       recoveryZ = Math.round(z * 100) / 100;
       let score = zToScore(z);
-      // Trend kicker in z-space: is the 3-day mean sitting above/below normal?
+      // DIRECTION, not just level. A z-score is a snapshot: on 2026-08-01 this
+      // athlete's HRV had fallen four days straight (84 -> 70) and still scored
+      // z = -0.35, "normal". The 3-day-mean kicker this replaces was far too
+      // weak to catch it — the mean of a falling series sits near its middle.
+      // A least-squares slope over 5 days measures the fall itself.
       let trend: TrendDirection = 'flat';
-      if (recent3Hrv.length >= 2) {
-        const mean3 = recent3Hrv.reduce((a, b) => a + b, 0) / recent3Hrv.length;
-        const z3 = hrvZ(mean3, lnStats);
-        if (z3 > 0.5) { trend = 'up'; score = clamp(score + 5, 0, 100); }
-        else if (z3 < -0.5) { trend = 'down'; score = clamp(score - 8, 0, 100); }
+      const slope = hrvSlopeZ(dailyLogs, date, lnStats);
+      hrvSlope = slope != null ? Math.round(slope * 1000) / 1000 : undefined;
+      if (slope != null) {
+        // slope is SD/day; -0.15 SD/day sustained is a marked decline.
+        if (slope <= -0.05) {
+          trend = 'down';
+          score = clamp(score - Math.min(12, Math.round(-slope * 80)), 0, 100);
+        } else if (slope >= 0.05) {
+          trend = 'up';
+          score = clamp(score + Math.min(6, Math.round(slope * 40)), 0, 100);
+        }
       }
       recovery = { score, trend };
     } else {
@@ -292,9 +383,16 @@ export function calculateReadiness(
     .reverse();
   const sleep = sleepTrendScore(sleepHoursSeq, sleepQualSeq);
 
-  // Load component — EWMA ACWR, same curve wellness uses (COMPLETED sessions
-  // only, so a hard week you merely PLANNED doesn't lower today's readiness).
-  // Weekly % of target is kept for display only.
+  // ------------------------------------------------------------------
+  // FATIGUE component — Form (fitness − fatigue), NOT the ACWR curve.
+  //
+  // `loadBalanceFromAcwr` returns a flat 100 for any ratio in 0.80-1.30. This
+  // athlete's adjusted ACWR lives at 1.10-1.32, so the old load term read
+  // exactly 100 on 16 of 21 consecutive days and took only three distinct
+  // values in a month — 15% of the headline number was a constant that could
+  // only prop the score up. Form is a difference rather than a banded ratio and
+  // therefore cannot plateau.
+  // ------------------------------------------------------------------
   const { startStr, endStr } = weekRange(parseDateString(date), weekStartsOn);
   const weekSessions = sessions.filter((s) => isInRange(s.date, startStr, endStr));
   const weekly = calculateWeeklyLoad(weekSessions, weeklyTarget);
@@ -302,16 +400,32 @@ export function calculateReadiness(
   const form = calculateLoadForm(sessions, dailyLogs, parseDateString(date));
   const hasChronic = form.band !== 'unknown' && form.chronicEwma > 0;
   const acwr = form.adjustedRatio > 0 ? form.adjustedRatio : form.ratio;
-  const loadScoreVal = loadBalanceFromAcwr(acwr, hasChronic);
-  const loadTrend: TrendDirection = !hasChronic ? 'unknown'
-    : acwr > 1.1 ? 'up' : acwr < 0.9 ? 'down' : 'flat';
+
+  const fitSeries = calculateFitnessSeries(sessions, { through: parseDateString(date) });
+  const todayFit = fitSeries.length ? fitSeries[fitSeries.length - 1] : undefined;
+  const formValue = todayFit?.form;
+  const loadScoreVal = formValue != null && hasChronic ? formToScore(formValue) : null;
+  const loadTrend: TrendDirection = formValue == null ? 'unknown'
+    : formValue < -12 ? 'down' : formValue > 5 ? 'up' : 'flat';
   const load = { score: loadScoreVal, trend: loadTrend };
 
-  // Weighted composite, renormalize across present components
+  // ------------------------------------------------------------------
+  // RHYTHM component — consecutive training days without recovery.
+  //
+  // Entirely new. This athlete reached NINE consecutive days with load and the
+  // model had no term for it at all. Uses the same active-recovery rule as the
+  // training-balance card, so a sauna day counts as recovery rather than as a
+  // seventh training day.
+  // ------------------------------------------------------------------
+  const consecutive = consecutiveTrainingDays(sessions, date);
+  const rhythmScore = consecutiveToScore(consecutive);
+
+  // Weighted composite, renormalize across present components.
   const weights = [
-    { v: hrv.score, w: 0.50 },
-    { v: sleep.score, w: 0.35 },
-    { v: load.score, w: 0.15 },
+    { v: hrv.score, w: 0.40 },
+    { v: sleep.score, w: 0.25 },
+    { v: load.score, w: 0.20 },
+    { v: rhythmScore, w: 0.15 },
   ];
   let weightSum = 0;
   let scoreSum = 0;
@@ -356,9 +470,13 @@ export function calculateReadiness(
     sleepQualityAvg3d: sleep.qualityAvg3,
     weeklyLoadAbsolute: weekly.totalProjected,
     recoveryZ,
+    hrvSlope,
     rhrModifier,
     yesterdayKicker,
     loadAcwr: hasChronic ? Math.round(acwr * 100) / 100 : undefined,
+    formValue: formValue != null ? Math.round(formValue * 10) / 10 : undefined,
+    consecutiveTrainingDays: consecutive,
+    rhythm: rhythmScore,
   };
 }
 

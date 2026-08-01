@@ -34,7 +34,12 @@ export function InfoModal({ visible, onClose, title, accent = colors.primary, ch
               <Ionicons name="close" size={22} color={colors.textDim} />
             </Pressable>
           </View>
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator
+            persistentScrollbar
+          >
             {children}
           </ScrollView>
         </Pressable>
@@ -86,7 +91,12 @@ const styles = StyleSheet.create({
   },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
   title: { fontSize: fontSize.lg, fontWeight: '800' },
-  scroll: { maxHeight: '100%' },
+  // flexShrink, NOT maxHeight: '100%'. A percentage max-height gives the
+  // ScrollView no bounded height inside the card's own maxHeight, so it grew
+  // past the card and was silently clipped by `overflow: hidden` — content
+  // below the fold was unreachable with no scrollbar. Shrinking inside the
+  // flex column is what actually bounds it and turns scrolling on.
+  scroll: { flexShrink: 1 },
   scrollContent: { padding: spacing.md, gap: spacing.md },
   section: { gap: 4 },
   heading: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },

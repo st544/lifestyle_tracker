@@ -23,6 +23,9 @@ import { parseDateString, toDateString } from './dates';
 import { isCompletedSession } from './load';
 import { clamp } from './num';
 
+/** Load at or below this fraction of the window mean counts as active recovery. */
+const ACTIVE_RECOVERY_FRACTION = 0.25;
+
 // --- Foster monotony & strain ----------------------------------------------
 
 export interface TrainingMonotony {
@@ -36,8 +39,16 @@ export interface TrainingMonotony {
   strain: number;
   /** Total load over the window. */
   totalLoad: number;
-  /** Days in the window with zero load. */
+  /** Days with NO load at all. */
   restDays: number;
+  /** Days with load above zero but at or below the active-recovery threshold. */
+  activeRecoveryDays: number;
+  /** Days with real training load (above the active-recovery threshold). */
+  trainingDays: number;
+  /** What a perfectly FLAT week of `trainingDays` would score. */
+  expectedMonotony: number;
+  /** monotony / expectedMonotony. 1.0 = as flat as that many days can be. */
+  monotonyIndex: number;
   band: MonotonyBand;
 }
 
@@ -52,34 +63,74 @@ export interface MonotonyBand {
 }
 
 /**
- * Foster's thresholds. Below 1.5 the week has real hard/easy contrast; above
- * 2.0 it's grinding the same stimulus daily, which is where the injury and
- * illness signal shows up.
+ * A perfectly FLAT week of `n` training days scores exactly sqrt(n / (7 - n)).
+ *
+ * Derivation: with n days at load L and (7-n) at zero, p = n/7 gives
+ * mean = pL and sd = L*sqrt(p(1-p)), so monotony = p/sqrt(p(1-p)) = sqrt(n/(7-n)).
+ * It falls out with no reference to L at all — which is exactly the problem:
+ * **raw monotony barely measures variety, it measures how many days you train.**
+ *   4 days -> 1.15 · 5 -> 1.58 · 6 -> 2.45 · 7 -> infinite
+ *
+ * Foster's fixed 2.0 threshold therefore condemns any 6-day athlete on sight.
+ * Measured 2026-08-01 this athlete scored 2.33 on a week whose loads ran 106 to
+ * 926 — a 9x spread, genuinely well-structured — and was flagged "Monotonous"
+ * purely for training six days.
+ *
+ * The denominator is floored at 0.5 so a 7-day week stays finite (3.74) instead
+ * of dividing by zero.
  */
-export function monotonyBand(monotony: number, restDays: number): MonotonyBand {
-  if (monotony >= 2.0) {
+export function expectedFlatMonotony(trainingDays: number): number {
+  const n = clamp(trainingDays, 0, 7);
+  return Math.sqrt(n / Math.max(0.5, 7 - n));
+}
+
+/**
+ * Bands on the RATIO of actual monotony to what a flat week of the same number
+ * of training days would score. This asks the question the raw number cannot:
+ * given that you trained six days, did you vary the load or grind it?
+ *
+ *   index >= 1.00  as flat as six days can be -> Monotonous
+ *   0.90 - 1.00    little contrast            -> Repetitive
+ *   0.70 - 0.90    real hard/easy separation  -> Balanced
+ *   < 0.70         highly varied
+ *
+ * Training seven days with no recovery day at all is never better than
+ * Repetitive regardless of load spread — that is a rest problem, not a
+ * variety problem, and the index alone would let it pass.
+ */
+export function monotonyBand(
+  monotonyIndex: number,
+  restDays: number,
+  trainingDays = 0,
+): MonotonyBand {
+  const noRecovery = trainingDays >= 7;
+  if (monotonyIndex >= 1.0 || (noRecovery && monotonyIndex >= 0.9)) {
     return {
       key: 'monotonous', label: 'Monotonous', color: '#FF2D6B',
-      advice: restDays === 0
-        ? 'Same load every day with no rest day. Take one, or make one day genuinely easy.'
-        : 'Your hard and easy days look the same. Push the hard ones harder and the easy ones easier.',
+      advice: noRecovery
+        ? 'Seven days on with no recovery day. Make one day genuinely easy — it does not have to be a day off.'
+        : 'Every session is landing at about the same cost. Push the hard days harder and let the easy ones be properly easy.',
     };
   }
-  if (monotony >= 1.5) {
+  if (monotonyIndex >= 0.9 || noRecovery) {
     return {
       key: 'repetitive', label: 'Repetitive', color: '#FFE93D',
-      advice: 'Not much contrast between days. One deliberately light day would sharpen the hard ones.',
+      advice: noRecovery
+        ? 'Good load variety, but seven days on. One genuinely light day would sharpen the rest.'
+        : 'Some contrast, but the middle of your week is bunched. One deliberately light session would sharpen the hard ones.',
     };
   }
-  if (monotony >= 0.8) {
+  if (monotonyIndex >= 0.7) {
     return {
       key: 'balanced', label: 'Balanced', color: '#39FF6A',
-      advice: 'Good hard/easy separation — this is the pattern that adapts best.',
+      advice: restDays > 0
+        ? 'Good hard/easy separation with recovery in the week — this is the pattern that adapts best.'
+        : 'Good hard/easy separation. This is the pattern that adapts best.',
     };
   }
   return {
     key: 'varied', label: 'Highly varied', color: '#2FE6FF',
-    advice: 'Very uneven week. Fine around a competition or a big single session.',
+    advice: 'Very uneven week — one session dominating. Normal around a competition or a big single effort.',
   };
 }
 
@@ -116,7 +167,18 @@ export function calculateMonotony(
   // An SD of exactly 0 (identical every day) is infinitely monotonous; cap it
   // so the number stays displayable.
   const monotony = sd > 0 ? clamp(mean / sd, 0, 5) : 5;
+
+  // A day is "training" only if it carries real load. Anything at or below a
+  // quarter of the week's mean is recovery, not a session — this athlete's
+  // 106-point sauna + cold plunge was cancelling a rest day they genuinely
+  // took, because the old test was simply `load <= 0`.
+  const recoveryThreshold = mean * ACTIVE_RECOVERY_FRACTION;
   const restDays = daily.filter((v) => v <= 0).length;
+  const activeRecoveryDays = daily.filter((v) => v > 0 && v <= recoveryThreshold).length;
+  const trainingDays = daily.filter((v) => v > recoveryThreshold).length;
+
+  const expectedMonotony = expectedFlatMonotony(trainingDays);
+  const monotonyIndex = expectedMonotony > 0 ? monotony / expectedMonotony : 0;
 
   return {
     meanDailyLoad: Math.round(mean),
@@ -125,7 +187,11 @@ export function calculateMonotony(
     strain: Math.round(totalLoad * monotony),
     totalLoad: Math.round(totalLoad),
     restDays,
-    band: monotonyBand(monotony, restDays),
+    activeRecoveryDays,
+    trainingDays,
+    expectedMonotony: Math.round(expectedMonotony * 100) / 100,
+    monotonyIndex: Math.round(monotonyIndex * 100) / 100,
+    band: monotonyBand(monotonyIndex, restDays, trainingDays),
   };
 }
 

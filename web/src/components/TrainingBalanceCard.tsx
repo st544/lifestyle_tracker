@@ -18,7 +18,7 @@ export function TrainingBalanceCard({ store }: { store: AppStore }) {
 
   const { band } = monotony;
   // Marker position on a 0.5 → 3.0 scale, matching the phone's gauge.
-  const markerPct = Math.max(0, Math.min(100, ((monotony.monotony - 0.5) / 2.5) * 100));
+  const markerPct = Math.max(0, Math.min(100, ((monotony.monotonyIndex - 0.4) / 0.9) * 100));
 
   return (
     <section className="score-card" style={{ borderColor: `${band.color}55` }}>
@@ -28,24 +28,25 @@ export function TrainingBalanceCard({ store }: { store: AppStore }) {
       </div>
 
       <div className="balance__scale">
-        <span style={{ flex: 3, background: '#2FE6FF' }} />
-        <span style={{ flex: 7, background: '#39FF6A' }} />
-        <span style={{ flex: 5, background: '#FFE93D' }} />
-        <span style={{ flex: 10, background: '#FF2D6B' }} />
+        <span style={{ flex: 30, background: '#2FE6FF' }} />
+        <span style={{ flex: 20, background: '#39FF6A' }} />
+        <span style={{ flex: 10, background: '#FFE93D' }} />
+        <span style={{ flex: 30, background: '#FF2D6B' }} />
         <i className="balance__marker" style={{ left: `${markerPct}%` }} />
       </div>
 
       <div className="balance__stats">
-        <Stat label="Monotony" value={monotony.monotony.toFixed(2)} color={band.color} />
-        <Stat label="Strain" value={monotony.strain.toLocaleString()} />
-        <Stat label="Rest days" value={String(monotony.restDays)} />
+        <Stat label="Variety" value={monotony.monotonyIndex.toFixed(2)} color={band.color} />
+        <Stat label="Training" value={`${monotony.trainingDays}d`} />
+        <Stat label="Recovery" value={`${monotony.restDays + monotony.activeRecoveryDays}d`} />
         <Stat label="Avg / day" value={monotony.meanDailyLoad.toLocaleString()} />
       </div>
 
       <p className="balance__advice" style={{ color: band.color }}>{band.advice}</p>
       <p className="balance__note">
-        Monotony is how similar your days are — average daily load over how much it varies. ACWR asks
-        whether your volume is jumping; this asks whether any of it is easy.
+        Shown as a ratio: your monotony over what a completely flat week of the same number of
+        training days would score. Raw monotony mostly measures training frequency, so the ratio is
+        what actually says whether you varied the load.
       </p>
     </section>
   );
