@@ -11,6 +11,7 @@ import { getSessions, getSettings, getDailyLogs } from '../storage';
 import { calculateWeeklyLoad, isRecoveryType, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
 import { calculateMonotony } from '../training-plan';
+import { calculateFitnessSeries, currentFitness } from '../fitness';
 import { calculateWellness } from '../wellness';
 import { calculateReadiness } from '../readiness';
 import { weekRange, isInRange, toDateString, parseDateString } from '../dates';
@@ -120,11 +121,62 @@ export default function TrendsScreen() {
     [weekly, sessions],
   );
 
+  /**
+   * Fitness / Fatigue / Form sampled at each displayed week's end.
+   *
+   * `calculateFitnessSeries` walks the whole history ONCE and we index into
+   * it — deliberately not one call per week, which is the quadratic pattern
+   * `calculateLoadForm` already follows above.
+   */
+  const fitnessAll = useMemo(() => calculateFitnessSeries(sessions), [sessions]);
+  const fitnessNow = useMemo(() => currentFitness(fitnessAll), [fitnessAll]);
+  const fitnessByDate = useMemo(
+    () => new Map(fitnessAll.map((p) => [p.date, p])),
+    [fitnessAll],
+  );
+  const fitnessSeries: LineSeries[] = [
+    {
+      name: 'Fitness',
+      color: zelda.rupeeBlue,
+      data: weekly.map((w) => {
+        const end = parseDateString(w.startStr);
+        end.setDate(end.getDate() + 6);
+        return { label: w.label, value: fitnessByDate.get(toDateString(end))?.fitness ?? null };
+      }),
+      yAxis: 'left',
+      format: (v) => v.toFixed(0),
+    },
+    {
+      name: 'Fatigue',
+      color: zelda.rupeePurple,
+      data: weekly.map((w) => {
+        const end = parseDateString(w.startStr);
+        end.setDate(end.getDate() + 6);
+        return { label: w.label, value: fitnessByDate.get(toDateString(end))?.fatigue ?? null };
+      }),
+      yAxis: 'left',
+      format: (v) => v.toFixed(0),
+    },
+  ];
+  const formSeries: LineSeries[] = [
+    {
+      name: 'Form',
+      color: colors.text,
+      data: weekly.map((w) => {
+        const end = parseDateString(w.startStr);
+        end.setDate(end.getDate() + 6);
+        return { label: w.label, value: fitnessByDate.get(toDateString(end))?.form ?? null };
+      }),
+      yAxis: 'left',
+      format: (v) => v.toFixed(0),
+    },
+  ];
+
   const monotonySeries: LineSeries[] = [
     {
       name: 'Monotony',
       color: zelda.rupeeGreen ?? colors.success,
-      data: weekly.map((w, i) => ({ label: w.label, value: monotonyWeekly[i]?.monotony ?? null })),
+      data: weekly.map((w, i) => ({ label: w.label, value: monotonyWeekly[i]?.monotonyIndex ?? null })),
       yAxis: 'left',
       format: (v) => v.toFixed(2),
     },
@@ -325,11 +377,30 @@ export default function TrendsScreen() {
             emptyMessage="Log a few weeks of sessions to build a baseline."
           />
           <LineChart
+            title="Fitness vs fatigue"
+            subtitle={
+              fitnessNow
+                ? `Now: fitness ${fitnessNow.fitness} · fatigue ${fitnessNow.fatigue} · form ${fitnessNow.form > 0 ? '+' : ''}${fitnessNow.form} (${fitnessNow.zone.label})`
+                : '42-day vs 7-day EWMA of training load'
+            }
+            series={fitnessSeries}
+            height={200}
+            emptyMessage="Log a few weeks of sessions to build a fitness baseline."
+          />
+          <LineChart
+            title="Form"
+            subtitle="Fitness − fatigue · negative is where fitness is built, positive is race-ready"
+            series={formSeries}
+            height={170}
+            targetLeft={0}
+            emptyMessage="Needs a fitness baseline first."
+          />
+          <LineChart
             title="Training monotony"
-            subtitle="1.5+ = hard and easy days look alike"
+            subtitle="Actual vs a flat week of the same training days · 1.0 = no contrast"
             series={monotonySeries}
             height={200}
-            targetLeft={1.5}
+            targetLeft={1.0}
             emptyMessage="Log a couple of weeks to see how evenly your load is spread."
           />
           <BarChart

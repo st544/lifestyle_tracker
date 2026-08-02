@@ -338,6 +338,7 @@ export default function WeekScreen() {
         <Section title={`Completed (${completed.length})`}>
           {completed.map((s) => (
             <SessionCard
+              showDate
               key={s.id} session={s}
               onPress={() => nav.navigate('AddSession', { sessionId: s.id })}
             />
@@ -349,6 +350,7 @@ export default function WeekScreen() {
         <Section title={`Planned (${planned.length})`}>
           {planned.map((s) => (
             <SessionCard
+              showDate
               key={s.id} session={s}
               onPress={() => nav.navigate('AddSession', { sessionId: s.id })}
             />

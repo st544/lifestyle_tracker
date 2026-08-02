@@ -85,21 +85,28 @@ const MAX_AWAKE_H = 18;
 /**
  * Calibration offset on the morning charge, in points.
  *
- * Validated against 10 days of this user's real Garmin body-battery values:
- * the model's SHAPE was already right (r = 0.955 against Garmin's own number)
- * but it read systematically ~15 points optimistic — a typical 6.5 h fair-
- * quality night modelled as 86 where Garmin said 70. Both inputs sit high by
- * construction (`sleepComponentScore` only penalises below 7 h, and `zToScore`
- * returns 88 at your own mean), so the sum needs pulling down rather than
- * either part being wrong. Subtracting 15 cuts mean absolute error from ~15
- * points to ~5.
+ * ⚠️ THIS WAS 15, AND THAT WAS A MISTAKE — recorded here so it isn't repeated.
+ *
+ * The 15 was fitted against the `Body Battery` column of Garmin's sleep export,
+ * on the assumption that it was the value at wake. It is not: it is the
+ * OVERNIGHT CHARGE, i.e. how much was gained during sleep. Verified against
+ * Garmin's Body Battery screens, where `High − Low` reproduces that column
+ * within 1 point on 12 of 20 days (Aug 1: High 59, Low 7, column 52).
+ *
+ * The correct target for this model's `morning` is Garmin's daily HIGH. Fitted
+ * against 20 days of those by grid search: offset 0 gives MAE 6.0, while the
+ * old 15 gives MAE 13.4 with a −13.3 bias. The offset was correcting an
+ * over-read that never existed, and cost ~13 points every single day.
+ *
+ * Kept as a named constant rather than deleted so there is somewhere to tune
+ * if better ground truth arrives.
  */
-const MORNING_CHARGE_OFFSET = 15;
+const MORNING_CHARGE_OFFSET = 0;
 
 /**
  * Body-battery-style intraday drain. Deterministic from stored data:
  *
- *   morning = clamp(0.60 × sleepComponent + 0.40 × recoveryComponent − 15, 5, 100)
+ *   morning = clamp(0.60 × sleepComponent + 0.40 × recoveryComponent, 5, 100)
  *   value   = clamp(morning − 2.0/h awake − Σ(todayLoad / 25), 0, 100)
  *
  * When the daily log carries Garmin's OWN body-battery reading
@@ -150,6 +157,26 @@ export function bodyBattery(
 
   const value = Math.round(clamp(morning - awakeDrain - trainingDrain, 0, 100));
   return { value, morning, trainingDrain, awakeDrain, measured: measured != null };
+}
+
+/**
+ * The day's battery high and low, for the 7-day trend on the Health Snapshot.
+ *
+ * High is the morning charge (the peak — you wake at your fullest). Low is the
+ * end-of-day value after all drain. Mirrors what Garmin's own Body Battery
+ * screen reports per day, so the two are directly comparable.
+ *
+ * NOTE Garmin's own low sits at 5 on 13 of 20 sampled days — bottoming out is
+ * normal for this metric, not a sign the model is broken.
+ */
+export function bodyBatteryRange(
+  logs: DailyLog[],
+  sessions: Session[],
+  date: string,
+  now: Date = new Date(),
+): { high: number; low: number } {
+  const bb = bodyBattery(logs, sessions, date, now);
+  return { high: bb.morning, low: bb.value };
 }
 
 /** Band color for a battery value — matches the app's neon language. */

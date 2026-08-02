@@ -60,10 +60,13 @@ export function MonotonyCard({ monotony, windowLabel = 'last 7 days' }: Props) {
         <View style={[styles.seg, { backgroundColor: '#FF2D6B', flex: 30 }]} />
         <View style={[styles.marker, { left: `${markerPct}%` }]} />
       </View>
+      {/* Ticks are positioned to land exactly on the band boundaries — the
+          segment flexes (30/20/10/30 of 90) put them at 33.3%, 55.6%, 66.7%.
+          space-between would scatter them at 0/50/100% and mislabel the gauge. */}
       <View style={styles.scaleLabels}>
-        <Text style={styles.scaleTick}>0.7</Text>
-        <Text style={styles.scaleTick}>0.9</Text>
-        <Text style={styles.scaleTick}>1.0</Text>
+        <Text style={[styles.scaleTick, { left: '33.3%' }]}>0.7</Text>
+        <Text style={[styles.scaleTick, { left: '55.6%' }]}>0.9</Text>
+        <Text style={[styles.scaleTick, { left: '66.7%' }]}>1.0</Text>
       </View>
 
       <View style={styles.statRow}>
@@ -148,8 +151,11 @@ const styles = StyleSheet.create({
     position: 'absolute', top: -3, width: 3, height: 16,
     backgroundColor: colors.text, borderRadius: 2, marginLeft: -1.5,
   },
-  scaleLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: -4, paddingHorizontal: '10%' },
-  scaleTick: { color: colors.textFaint, fontSize: fontSize.xs },
+  scaleLabels: { height: 14, marginTop: -2, position: 'relative' },
+  scaleTick: {
+    position: 'absolute', color: colors.textFaint, fontSize: fontSize.xs,
+    marginLeft: -8, width: 16, textAlign: 'center',
+  },
 
   statRow: { flexDirection: 'row', justifyContent: 'space-between' },
   stat: { alignItems: 'center', flex: 1 },

@@ -298,7 +298,10 @@ export default function TodayScreen() {
             <View style={styles.heroLeft}>
               <View style={styles.heroDate}>
                 <Text style={styles.dim}>{format(parseDateString(today), 'EEEE')}</Text>
-                <Text style={styles.h1}>{format(parseDateString(today), 'MMMM d')}</Text>
+                <Text style={styles.h1}>
+                  {format(parseDateString(today), 'MMMM d')}
+                  <Text style={styles.year}>{format(parseDateString(today), ', yyyy')}</Text>
+                </Text>
               </View>
               <HolyMoonlightSword style={styles.sword} />
             </View>
@@ -596,7 +599,7 @@ const styles = StyleSheet.create({
   container: { padding: spacing.lg, paddingTop: spacing.sm, gap: spacing.md },
   heroRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: spacing.sm,
     marginBottom: -spacing.xs,
@@ -604,10 +607,15 @@ const styles = StyleSheet.create({
   heroLeft: { flex: 1 },
   heroControls: {
     alignItems: 'flex-end',
-    gap: spacing.sm,
+    // Was spacing.sm with the column bottom-aligned, which left an obvious
+    // empty band under the streak chip. Tighter gap + top alignment pulls the
+    // controls up into the space the date line occupies on the left.
+    gap: 6,
     flexShrink: 0,
+    justifyContent: 'flex-start',
   },
   heroDate: {},
+  year: { color: colors.textDim, fontWeight: '600' },
   sword: { marginTop: 2, width: '100%' },
   heroIndicators: {
     flexDirection: 'row',
