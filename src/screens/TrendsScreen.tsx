@@ -134,26 +134,33 @@ export default function TrendsScreen() {
     () => new Map(fitnessAll.map((p) => [p.date, p])),
     [fitnessAll],
   );
+  /**
+   * Point at a displayed week's end, CLAMPED to the last day the series covers.
+   *
+   * The current week's end date is in the future, so a naive lookup returns
+   * null and the chart loses its newest — and most interesting — point at every
+   * range. Clamping reads the in-progress week as "as of today".
+   */
+  const fitnessAtWeekEnd = useCallback((startStr: string) => {
+    const end = parseDateString(startStr);
+    end.setDate(end.getDate() + 6);
+    const lastCovered = fitnessAll.length ? fitnessAll[fitnessAll.length - 1].date : undefined;
+    if (!lastCovered) return undefined;
+    const key = toDateString(end);
+    return fitnessByDate.get(key > lastCovered ? lastCovered : key);
+  }, [fitnessAll, fitnessByDate]);
   const fitnessSeries: LineSeries[] = [
     {
       name: 'Fitness',
       color: zelda.rupeeBlue,
-      data: weekly.map((w) => {
-        const end = parseDateString(w.startStr);
-        end.setDate(end.getDate() + 6);
-        return { label: w.label, value: fitnessByDate.get(toDateString(end))?.fitness ?? null };
-      }),
+      data: weekly.map((w) => ({ label: w.label, value: fitnessAtWeekEnd(w.startStr)?.fitness ?? null })),
       yAxis: 'left',
       format: (v) => v.toFixed(0),
     },
     {
       name: 'Fatigue',
       color: zelda.rupeePurple,
-      data: weekly.map((w) => {
-        const end = parseDateString(w.startStr);
-        end.setDate(end.getDate() + 6);
-        return { label: w.label, value: fitnessByDate.get(toDateString(end))?.fatigue ?? null };
-      }),
+      data: weekly.map((w) => ({ label: w.label, value: fitnessAtWeekEnd(w.startStr)?.fatigue ?? null })),
       yAxis: 'left',
       format: (v) => v.toFixed(0),
     },
@@ -162,11 +169,7 @@ export default function TrendsScreen() {
     {
       name: 'Form',
       color: colors.text,
-      data: weekly.map((w) => {
-        const end = parseDateString(w.startStr);
-        end.setDate(end.getDate() + 6);
-        return { label: w.label, value: fitnessByDate.get(toDateString(end))?.form ?? null };
-      }),
+      data: weekly.map((w) => ({ label: w.label, value: fitnessAtWeekEnd(w.startStr)?.form ?? null })),
       yAxis: 'left',
       format: (v) => v.toFixed(0),
     },

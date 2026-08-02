@@ -3,7 +3,9 @@ import {
   ResponsiveContainer, ComposedChart, LineChart, Area, Line, XAxis, YAxis,
   CartesianGrid, Tooltip, ReferenceArea, ReferenceLine,
 } from 'recharts';
-import { calculateFitnessSeries, currentFitness, formZone } from '@app/fitness';
+import {
+  calculateFitnessSeries, currentFitness, formZone, fitnessRampRate, FITNESS_TARGETS,
+} from '@app/fitness';
 import { colors, zelda } from '@app/theme';
 import type { Session } from '@app/types';
 
@@ -48,6 +50,8 @@ export function FitnessChart({ sessions, weeks }: Props) {
     };
   }, [sessions, weeks]);
 
+  const ramp = useMemo(() => fitnessRampRate(calculateFitnessSeries(sessions)), [sessions]);
+
   if (!now || windowed.length === 0) {
     return <p className="chart-empty">Log a few weeks of sessions to build a fitness baseline.</p>;
   }
@@ -72,16 +76,41 @@ export function FitnessChart({ sessions, weeks }: Props) {
       loadMax: Math.max(60, roundUp(p95(windowed.map((p) => Math.max(p.fitness, p.fatigue))), 10)),
     };
   }, [windowed]);
+  /**
+   * CLAMP the series into the axis domain rather than relying on
+   * `allowDataOverflow`, which makes recharts draw out-of-range points OUTSIDE
+   * the plot area — the line visibly escaping the card. `clipped` marks where a
+   * value was pinned so the tooltip can say so instead of quietly lying.
+   */
+  const plotted = windowed.map((p) => {
+    const cf = Math.min(p.fitness, loadMax);
+    const ca = Math.min(p.fatigue, loadMax);
+    const cm = Math.max(-formMax, Math.min(formMax, p.form));
+    return {
+      ...p,
+      fitness: cf, fatigue: ca, form: cm,
+      clipped: cf !== p.fitness || ca !== p.fatigue || cm !== p.form,
+    };
+  });
+
   const zone = formZone(now.form);
 
   return (
     <div className="fitness">
       <div className="fitness__charts">
         <ResponsiveContainer width="100%" height={200}>
-          <ComposedChart data={windowed} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
+          <ComposedChart data={plotted} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
+            {FITNESS_TARGETS.fitness.map((b) => (
+              <ReferenceArea
+                key={b.label}
+                y1={Math.min(b.from, loadMax)} y2={Math.min(b.to, loadMax)}
+                fill={colors.text} fillOpacity={b.label === 'Serious amateur' ? 0.07 : 0.02}
+                stroke="none"
+              />
+            ))}
             <CartesianGrid stroke={colors.border} vertical={false} />
             <XAxis dataKey="date" stroke={colors.textFaint} tick={AXIS_TICK} minTickGap={48} />
-            <YAxis stroke={colors.textFaint} tick={AXIS_TICK} domain={[0, loadMax]} allowDataOverflow />
+            <YAxis stroke={colors.textFaint} tick={AXIS_TICK} domain={[0, loadMax]} />
             <Tooltip contentStyle={TOOLTIP_STYLE} />
             <Area
               type="monotone" dataKey="fitness" name="Fitness"
@@ -96,7 +125,7 @@ export function FitnessChart({ sessions, weeks }: Props) {
         </ResponsiveContainer>
 
         <ResponsiveContainer width="100%" height={130}>
-          <LineChart data={windowed} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
+          <LineChart data={plotted} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
             {FORM_BANDS.map((b) => (
               <ReferenceArea
                 key={b.key}
@@ -111,7 +140,7 @@ export function FitnessChart({ sessions, weeks }: Props) {
             <XAxis dataKey="date" stroke={colors.textFaint} tick={AXIS_TICK} minTickGap={48} />
             <YAxis
               stroke={colors.textFaint} tick={AXIS_TICK}
-              domain={[-formMax, formMax]} allowDataOverflow
+              domain={[-formMax, formMax]}
             />
             <Tooltip contentStyle={TOOLTIP_STYLE} />
             <ReferenceLine y={0} stroke={colors.textFaint} strokeDasharray="4 4" />
@@ -124,8 +153,21 @@ export function FitnessChart({ sessions, weeks }: Props) {
         <Stat label="Fitness" value={now.fitness} color={zelda.rupeeBlue} />
         <Stat label="Fatigue" value={now.fatigue} color={zelda.rupeePurple} />
         <Stat label="Form" value={now.form} color={zone.color} />
+        {ramp != null && (
+          <Stat
+            label="Ramp / wk"
+            value={ramp}
+            color={ramp > FITNESS_TARGETS.rampRate.riskThreshold ? '#FF2D6B'
+              : ramp > FITNESS_TARGETS.rampRate.sustainableMax ? '#FFE93D' : colors.textDim}
+          />
+        )}
         <div className="fitness__zone" style={{ color: zone.color }}>{zone.label}</div>
         <p className="fitness__meaning">{zone.meaning}</p>
+        <p className="fitness__meaning">
+          Fitness 50–80 is the serious-amateur band (shaded). Ramp above{' '}
+          {FITNESS_TARGETS.rampRate.riskThreshold}/week is the classic injury flag.
+          {plotted.some((p) => p.clipped) ? ' Some outliers are clipped to keep the scale readable.' : ''}
+        </p>
       </div>
     </div>
   );

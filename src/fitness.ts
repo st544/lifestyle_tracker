@@ -190,6 +190,40 @@ export function calculateFitnessSeries(
   return out;
 }
 
+/**
+ * Weekly rate of change in Fitness, i.e. Joe Friel's ramp rate.
+ *
+ * The number that flags trouble EARLIEST — before form goes deeply negative and
+ * well before HRV reacts. 3-7 points/week is sustainable progression; above 8
+ * is the classic injury-risk threshold, because connective tissue adapts slower
+ * than the cardiovascular system that drives the score up.
+ *
+ * Returns undefined without at least 8 days of series to measure across.
+ */
+export function fitnessRampRate(series: FitnessPoint[]): number | undefined {
+  if (series.length < 8) return undefined;
+  const now = series[series.length - 1].fitness;
+  const weekAgo = series[series.length - 8].fitness;
+  return Math.round((now - weekAgo) * 10) / 10;
+}
+
+/**
+ * Reference bands so the numbers interpret themselves. Without these the chart
+ * shows three figures with no sense of whether they are healthy.
+ *
+ * Fitness levels are the conventional endurance-training ranges; Form zones are
+ * Friel's TSB bands (see `formZone`); ramp rate per the note above.
+ */
+export const FITNESS_TARGETS = {
+  fitness: [
+    { from: 0, to: 30, label: 'Building base' },
+    { from: 30, to: 50, label: 'Recreational' },
+    { from: 50, to: 80, label: 'Serious amateur' },
+    { from: 80, to: 200, label: 'High volume' },
+  ],
+  rampRate: { sustainableMax: 7, riskThreshold: 8 },
+} as const;
+
 /** The most recent point, or undefined for an empty series. */
 export function currentFitness(series: FitnessPoint[]): FitnessPoint | undefined {
   return series.length ? series[series.length - 1] : undefined;

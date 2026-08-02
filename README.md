@@ -1,4 +1,4 @@
-# Training Calendar
+# Lifestyle Stracker
 
 A personal training tracker for one athlete: a **React Native (Expo) Android app** as the primary client, a **companion web dashboard** (Vite + React), and a **tiny Cloudflare Worker** that syncs them. Plan and log BJJ, lifts, runs, climbing, hiking, sauna, cold plunge, mobility, and rest — and see training load, readiness, and wellness at a glance.
 
