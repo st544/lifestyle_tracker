@@ -52,7 +52,8 @@ export function TrainingReadinessCard({
     ? `${Math.round(readiness.recoveryRaw)}${unit}${readiness.hrvBaseline ? ` · base ${Math.round(readiness.hrvBaseline)}${unit}` : ''}`
     : 'no data';
   const sleepActual = readiness.sleepAvg3d != null
-    ? `${readiness.sleepAvg3d.toFixed(1)}h${readiness.sleepQualityAvg3d != null ? ` · Q${Math.round(readiness.sleepQualityAvg3d)}` : ''} avg 3d`
+    ? `${readiness.sleepAvg3d.toFixed(1)}h${readiness.sleepQualityAvg3d != null ? ` · Q${Math.round(readiness.sleepQualityAvg3d)}` : ''} avg 3d${
+      readiness.sleepDebtPenalty ? ` · −${readiness.sleepDebtPenalty} debt` : ''}`
     : 'no data';
   // The old subtitle read "{load} · {n}% of wk", which is what made the rating
   // look like it was scored from weekly projection. It never was — show the
@@ -186,6 +187,9 @@ Form ${readiness.formValue > 0 ? '+' : ''}${readiness.formValue} (fitness − fa
               : ''}
             {readiness.yesterdayKicker != null && readiness.yesterdayKicker > 0
               ? ` Yesterday was unusually big → −${readiness.yesterdayKicker}.`
+              : ''}
+            {readiness.sleepDebtPenalty != null && readiness.sleepDebtPenalty > 0
+              ? ` ${readiness.sleepDebtHours?.toFixed(1)}h of sleep debt over 7 nights → −${readiness.sleepDebtPenalty} on sleep.`
               : ''}
           </Text>
         </InfoSection>

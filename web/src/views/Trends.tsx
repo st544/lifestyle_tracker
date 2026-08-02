@@ -58,7 +58,8 @@ export function Trends() {
         const log = logsByDate.get(d);
         if (!log) continue;
         if (!((log.hrv ?? 0) > 0 || (log.restingHr ?? 0) > 0 || (log.sleepHours ?? 0) > 0)) continue;
-        rScores.push(calculateReadiness(d, store.dailyLogs, store.sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn).score);
+        rScores.push(calculateReadiness(d, store.dailyLogs, store.sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+          settings.sleepNeedHours).score);
       }
       out.push({
         label: `${start.getMonth() + 1}/${start.getDate()}`,

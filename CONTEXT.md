@@ -53,7 +53,7 @@ Primary user journey:
     ├── streaks.ts             # calculateStreak (consecutive weeks hitting a per-type goal)
     ├── wellness.ts            # calculateWellness, wellnessBand, loadBalanceFromAcwr, sleepComponentScore — composite 0-100 from HRV/sleep/load; HRV rated as a z-score vs the user's 30-day ln(rMSSD) mean±SD (fallback: 14-day ratio)
     ├── hrv.ts                 # rollingHrvBaseline/rollingRestingHrBaseline (legacy fallbacks) + hrvLnStats/rhrStats/hrvZ/rhrZ/zToScore — the statistical (mean±SD → z-score) recovery machinery shared by wellness + readiness + health
-    ├── readiness.ts           # calculateReadiness, readinessBand — forward-looking 0-100 weighted 50/35/15 recovery/sleep/load; recovery = HRV z-score (RHR fallback + RHR elevation modifier −≤10), load = EWMA ACWR (completed only), minus a yesterday-strain kicker (−≤8)
+    ├── readiness.ts           # calculateReadiness, readinessBand — 0-100 weighted **40/25/20/15 recovery/sleep/fatigue/rhythm** (v2, 2026-08-02). Recovery = HRV z-score + multi-day SLOPE + RHR modifier; fatigue = **Form** from fitness.ts (NOT ACWR — see below); rhythm = consecutive training days; minus a yesterday-strain kicker (−≤8)
     ├── health.ts              # sleepDebt (7-night accounting vs 8h need) + bodyBattery (modeled intraday drain: sleep+recovery morning charge − awake/training drain) + batteryBand — feeds the Health Snapshot card
     ├── rpe.ts                 # estimateRpe, estimateRpeFromZones, **estimateRpeForBjj**, inferRunSubtype, inferRunSubtypeFromStats — RPE + run-subtype inference shared by intervals-icu-sync. BJJ has its own estimator: most of a class is Z1 drilling/standing around, so it reads the WORKING portion (Z2+) and how much of the class that was, then biases on peak HR. Typical outputs: technique night 4 · normal class 6 · hard sparring 7 · competition 8
     ├── csv.ts                 # parseCsv — column auto-detection + row coercion for HRV/sleep import
@@ -74,6 +74,7 @@ Primary user journey:
     │   └── usda.ts            # USDA FoodData Central search (fetch-based) — searchFoods + scaleMacros (per-100g)
     ├── components/
     │   ├── Section.tsx        # Section header + Card container
+    │   ├── InfoModal.tsx     # Centered info popup. ⚠️ Its ScrollView uses `flexShrink: 1`, NOT `maxHeight: '100%'` — a percentage max-height gives no bounded height inside the card's own maxHeight, so content grew past it and was silently clipped by `overflow: hidden` with no scrollbar. Affected every info modal in the app
     │   ├── Pill.tsx           # Animated chip with press scale + haptic
     │   ├── LoadBar.tsx        # Animated dual-fill bar (completed + projected) with zone-flash
     │   ├── QuickAddBar.tsx    # Horizontal scroll of animated quick-add buttons
@@ -224,7 +225,7 @@ Imported formula: `base × subtypeMult × hrMult × rpeNudge`. **Imported runs u
 
 Worked example (the calibration case): imported BJJ, 684 kcal, Normal class, 90 min at 40/25/15/8/2 min in Z1-Z5 → **752** (identical to the plain `684 × 1.10` baseline, because that zone profile IS typical). Same session as a technique night → 621; as hard sparring → 912. RPE 7→8 moves it 4 pts; 7→10 moves it 52.
 
-**`hrLoadImpact(input, bw)`** decomposes this into `baselineLoad` / `actualLoad` / `deltaLoad` / `multiplier` / `rpeDeltaLoad` so the UI can *show* the HR contribution rather than assert it — rendered on `HrSummaryCard` ("Effect on load"), the AddSessionScreen load preview, and both info modals. `hrZoneRanges(maxHr, n)` gives the bpm band per zone (Z1 starts at 50% of max, even split above) for the HR info modal. When |delta| is under max(5, 2% of baseline) the UI says "typical" rather than "+0 pts".
+**`hrLoadImpact(input, bw)`** decomposes this into `baselineLoad` / `actualLoad` / `deltaLoad` / `multiplier` / `rpeDeltaLoad` so the UI can *show* the HR contribution rather than assert it — rendered on `HrSummaryCard` ("Effect on load"), the AddSessionScreen load preview, and both info modals. `fitnessRampRate(series)` gives the weekly change in Fitness — 3–7/wk sustainable, **8+ is the classic injury flag** (reads 4 for this athlete). `FITNESS_TARGETS` holds the Fitness level bands (50–80 = serious amateur; this athlete is 52.7) that the web chart shades. `hrZoneRanges(maxHr, n)` gives the bpm band per zone (Z1 starts at 50% of max, even split above) for the HR info modal. When |delta| is under max(5, 2% of baseline) the UI says "typical" rather than "+0 pts".
 
 > ⚠️ **MUST DO when changing any per-activity load formula in `load.ts`: bump `CURRENT_LOAD_MODEL_VERSION` in `storage.ts`.** Otherwise historical sessions keep their old stored `loadScore` and you get a mixed scale across Trends/ACWR. (This was missed when v3 first shipped — sessions only recompute on edit/re-import until the version is bumped. Current value: **6**.) The recompute only changes activities whose formula changed; everything else is idempotent.
 
@@ -240,9 +241,10 @@ Lives in `src/readiness.ts`. Distinct from the wellness score:
 |   | Wellness | Readiness |
 |---|---|---|
 | Time orientation | Today snapshot | Forward-looking (today + recent trend) |
-| HRV weight | 0.40 | 0.50 |
-| Sleep weight | 0.40 | 0.35 |
-| Load weight | 0.20 | 0.15 |
+| HRV weight | 0.40 | 0.40 |
+| Sleep weight | 0.40 | 0.25 |
+| Load weight | 0.20 | 0.20 (Form, not ACWR) |
+| Rhythm weight | — | 0.15 |
 | Sleep window | Today only | Last 3 nights, slope-aware |
 | HRV input | Today's z-score vs 30-day ln(rMSSD) mean±SD | Same z-score + 3-day trend kicker in z-space (±5-8 pts) |
 | Load input | EWMA ACWR curve (`loadBalanceFromAcwr`) | Same curve, completed sessions only, − yesterday kicker |
@@ -287,9 +289,9 @@ Shown on Today (rolling card) and WeekScreen (as-of-week-end + rolling). Past we
 
 Four weeks of the owner's actual Garmin export (HRV Status, Sleep, Activities) plus screenshots of the live app were run through the real modules. **Keep these findings in mind before "improving" any of the constants they set** — each one is a measurement, not a guess.
 
-- **HRV baseline window 30 → 60 days** (`BASELINE_WINDOW_DAYS` in `hrv.ts`). The owner had a genuine multi-week HRV suppression in early July (7-day average fell 76 → 60 ms). Over that stretch the 30-day mean slid 68.2 → 63.8 ms — the baseline chased the dip, so a 56 ms reading scoring 51 early on scored 60 a few days later purely because "normal" had moved. Garmin anchors its own HRV status on ~90 days for this reason. 60 is the compromise; windows still fall back to whatever history exists.
+- **HRV baseline window 30 → 60 → 42 days, and mean → MEDIAN** (`BASELINE_WINDOW_DAYS` in `hrv.ts`; median added 2026-08-02). The owner had a genuine multi-week HRV suppression in early July (7-day average fell 76 → 60 ms). Over that stretch the 30-day mean slid 68.2 → 63.8 ms — the baseline chased the dip, so a 56 ms reading scoring 51 early on scored 60 a few days later purely because "normal" had moved. Garmin anchors its own HRV status on ~90 days for this reason. 60 then over-corrected: on 2026-08-01 an HRV of 70 ms — bottom of Garmin's own 69-91 band, after four days of decline — scored z = −0.35 ("normal") because July's suppression was still inside the window dragging the mean down. **42 days + a median centre** satisfies both failure modes: long enough that a bad fortnight can't redefine normal, robust enough that it isn't dragged by one. Windows still fall back to whatever history exists.
 - **Sleep need is now a Setting** (`Settings.sleepNeedHours`, default 8). At a fixed 8 h this athlete (28 nights averaging **6.7 h**) sat at 9.3–10 h debt — its own cap — every single day. A metric that never moves says nothing. At a 7 h need the same fortnight reads 0.8–3.3 h. The cap now scales with need (`need × 1.75`) instead of a flat 10.
-- **Body battery calibrated −15 points** (`MORNING_CHARGE_OFFSET`). The model already correlated **r = 0.955** with Garmin's own Body Battery — the shape was right — but ran systematically optimistic (86 modelled where Garmin said 70). Mean absolute error dropped **15 → 4.6 points**. `DailyLog.bodyBattery` now also carries Garmin's real value when intervals.icu supplies it, and `bodyBattery()` prefers it (`BodyBattery.measured` says which).
+- ⚠️ **Body battery: the −15 `MORNING_CHARGE_OFFSET` was WRONG and is now 0** (corrected 2026-08-02). It was fitted against the sleep export's `Body Battery` column on the assumption that column was the value at wake. **It is the OVERNIGHT CHARGE.** Verified against Garmin's own Body Battery screens: `High − Low` reproduces that column within 1 point on 12 of 20 days (Aug 1 — High 59, Low 7, column 52). The correct target for the model's `morning` is the daily **High**; grid-searched over 20 days, **offset 0 gives MAE 6.0** where the old 15 gave **MAE 13.4 with a −13.3 bias**. The earlier "r = 0.955" was a correlation against the wrong quantity. **Garmin's own daily low is 5 on 13 of 20 days**, so bottoming out is normal and `LOAD_DRAIN_DIVISOR` was deliberately NOT changed to keep the number off the floor — there is no intraday ground truth to calibrate a drain rate against. `DailyLog.bodyBattery` carries Garmin's real value if intervals.icu ever supplies it (it does not today — see the sync section), and `bodyBattery()` prefers it (`BodyBattery.measured` says which).
 - **Run subtype reads HR before pace** (`inferRunSubtypeFromStats`). The owner's real 3.23 mi / 29:20 run classified as "Easy / Zone 2" on the pace table while running at **168 bpm — 88% of max**, i.e. threshold work. Pace describes the ground, not the athlete. HR now decides intensity (≥90% race · ≥85% intervals · ≥78% tempo); distance ≥11 mi and ≥150 ft/mi still win, since HR can't see a hill.
 - **Load vs Garmin Aerobic TE correlates ≈ 0 — and that is correct.** TE is a saturating 0–5 *intensity* scale: a 29-minute hard run and a 2-hour BJJ class both score ~3.5–3.8. Load measures total stress, so a 2:15 BJJ session outscoring a 29-minute run is the intended behaviour. **Do not "fix" load to track TE.** (Related: Garmin rated the 25.6 mi / 4,249 ft hike TE **2.1** — low, because average HR was 103. The hiking model's structural premium is what accounts for a cost TE deliberately ignores.)
 - **ACWR is near-useless for this athlete.** Real weeks read 0.88 / 1.19 / 1.23 adjusted — "Optimal" every time. That isn't a bug; it's what ACWR does when weekly volume is consistent, which is what a disciplined athlete's volume looks like. It's why the training-balance card below exists.
@@ -306,13 +308,40 @@ The Banister impulse-response model, the same one intervals.icu draws: **Fitness
 - **Friel TSB zones**: `> +25` Transition · `+5..+25` Fresh · `−10..+5` Grey Zone · `−30..−10` **Optimal** · `< −30` High Risk. Note the counter-intuitive part: *Optimal is negative* — absorbing more than you've recovered from is where fitness is built. Positive Form is for competing.
 - `calculateFitnessSeries()` walks the whole history in **ONE pass** and returns the series; callers slice a window. Do not call it per displayed day — `Trends.tsx` already calls `calculateLoadForm` once per week (each re-walking history) and that quadratic pattern shouldn't spread.
 - **Rendered only by `web/src/components/FitnessChart.tsx`** (mounted at the top of the web Trends view). No phone screen uses it; the module is shared so a phone chart later needs no rewrite.
+- ⚠️ Plotted values are **CLAMPED into the axis domain**. Do not use recharts' `allowDataOverflow` here: with a fixed domain it draws out-of-range points *outside the plot rectangle*, and the line visibly escapes the card. The clamped series carries a `clipped` flag so the caption can say outliers were pinned.
+- ⚠️ Week-end lookups **clamp to the last covered day**. The current week ends in the FUTURE, so a naive lookup returns null and the chart loses its newest point at every range.
 - The chart's axes scale to the **95th percentile, not the max** — one 25-mile hike spikes fatigue past 150 and form past −115, which would squash ten months of ordinary training into a sliver and shrink the ±30 zone bands to nothing. The rare extreme clips off the top by design.
+
+## Training readiness v2 (2026-08-02) — READ THIS BEFORE TOUCHING THE SCORE
+
+Rebuilt because three of the app's metrics were **structurally incapable of varying**, which is the recurring failure mode in this codebase:
+
+| Metric | Old behaviour over 21 real days | Why |
+|---|---|---|
+| ACWR band | inside the 0.80–1.30 plateau on **16/21 days** | plateau is 50 points wide |
+| Readiness Load Rating | exactly **100 on 16/21 days**, 3 distinct values all month | `loadBalanceFromAcwr` returns a flat 100 across that whole band |
+| Training balance | 6-on/1-off scores 2.45 **whatever the loads** | see the balance section |
+
+> **DESIGN RULE: before adding a metric, check whether it moves across this athlete's normal week. If it can't, it doesn't belong on the screen.**
+
+Weights are now **Recovery 40 · Sleep 25 · Fatigue 20 · Rhythm 15**, all continuous:
+
+- **Recovery** — HRV z-score vs the 42-day median baseline, plus `hrvSlopeZ()`: an OLS slope of ln(HRV) over 5 days in SD/day. **This is the term that was missing.** A z-score is a snapshot; on 2026-08-01 HRV had fallen 84 → 70 over four days and still scored z = −0.35. The old 3-day-mean kicker couldn't catch it because the mean of a falling series sits near its middle. RHR modifier unchanged (it fired correctly at z +1.72).
+- **Sleep** — unchanged 3-night logic.
+- **Fatigue** — **`formToScore(Form)` from `fitness.ts`, NOT `loadBalanceFromAcwr`.** Form is a difference, so it cannot plateau. Measured over the same 21 days it takes **19 distinct values and hits 100 once** (was 3 values, 100 sixteen times). `loadBalanceFromAcwr` still exists and is still used by **wellness** — do not delete it.
+- **Rhythm** — `consecutiveTrainingDays()`, using the same active-recovery rule as the balance card so a sauna breaks the streak. Full credit ≤2 days, floor by 8+.
+
+⚠️ **The sign convention on Form differs between two screens, deliberately.** The fitness chart labels −10 to −30 **"Optimal"** because that is where adaptation happens; readiness treats the same value as **less capacity today**. Both are correct — they ask different questions. This is the single most confusable thing in the app and both info modals say so.
+
+Today reads **74** (was 80). Spread across 21 days widened to **61–95**. It does **not** reproduce Garmin's 44 — different model, different inputs — and no claim is made that it should.
 
 ## Training balance — Foster monotony & strain (`src/training-plan.ts`)
 
 Answers the question ACWR structurally cannot: **does your week have any easy days in it?** Training 500 points daily for seven days and training 1,750 twice with five days off are the same weekly total and the same ACWR — but only one contains recovery. Foster's work ties illness and stagnation to monotony and strain rather than to volume.
 
-- `monotony = meanDailyLoad / sdDailyLoad` over a 7-day window (zero-load days **counted**, not skipped — they're the point). `strain = totalLoad × monotony`.
+- `monotony = meanDailyLoad / sdDailyLoad` over a 7-day window (zero-load days **counted**, not skipped). `strain = totalLoad × monotony`.
+- ⚠️ **Raw monotony is banded on a RATIO, not an absolute threshold** (rebased 2026-08-02). A perfectly flat week of `n` training days scores exactly **√(n/(7−n))** — it falls out with no reference to load at all, which proves raw monotony measures training FREQUENCY rather than variety: 4 days → 1.15 · 5 → 1.58 · **6 → 2.45** · 7 → ∞. Foster's fixed 2.0 therefore condemns any 6-day athlete on sight. `monotonyIndex = monotony / expectedFlatMonotony(trainingDays)` is what the bands read: **≥1.00** Monotonous · **0.90–1.00** Repetitive · **0.70–0.90** Balanced · **<0.70** Highly varied. Seven training days is never better than Repetitive regardless of spread — that's a rest problem, not a variety problem.
+- **Low days count as active recovery**, not training: anything ≤ 25% of the window mean (`ACTIVE_RECOVERY_FRACTION`). A 106-point sauna was previously cancelling a rest day the athlete genuinely took, because the test was `load <= 0`. `trainingDays` / `activeRecoveryDays` / `restDays` are all reported, and the card shows the training-day count — monotony is uninterpretable without it.
 - Bands: `< 0.8` Highly varied · `0.8–1.5` **Balanced** (best adaptation) · `1.5–2.0` Repetitive · `2.0+` Monotonous. Each carries one actionable line, and the no-rest-day case gets its own wording.
 - SD of exactly 0 (identical every day) would be infinitely monotonous — capped at 5 so it stays displayable.
 - Rendered by `MonotonyCard` on Today (under the ACWR card) and `TrainingBalanceCard` on the web dashboard. Deliberately a **separate** card from ACWR: that asks "is your volume jumping?", this asks "is it all the same?".
@@ -338,7 +367,7 @@ It is deliberately a **prompt, not a report**. A scheduled local notification ca
 
 A **pure** module (in the `check-pure-core` PURE list) feeding `HealthSnapshotCard` on Today, slotted between `DailyLogRow` and `AcwrCard`.
 
-**`sleepDebt(logs, date)`** — Whoop-style rolling debt over the **last 7 logged nights**: each night adds `max(0, SLEEP_NEED_H − slept)`; a long night **repays at most 1 h**; the running total is floored at 0 each step and the result clamped to **0–10 h** (1 decimal). `SLEEP_NEED_H = 8` is **hard-coded** — a Settings knob is the natural next step but was explicitly out of scope. Returns `nightsLogged` so the UI can say how much data backs the number. Display bands: green ≤ 1 h · amber ≤ 4 h · red > 4 h.
+**`sleepDebt(logs, date)`** — Whoop-style rolling debt over the **last 7 logged nights**: each night adds `max(0, SLEEP_NEED_H − slept)`; a long night **repays at most 1 h**; the running total is floored at 0 each step and the result clamped to **0–10 h** (1 decimal). The need is a parameter (`DEFAULT_SLEEP_NEED_H = 8`, `SLEEP_NEED_H` kept as a back-compat alias) fed from `settings.sleepNeedHours`. **Readiness consumes this too**: `calculateReadiness(..., sleepNeedHours)` takes 1.25 points off the SLEEP component per hour of debt beyond 2 h, capped at −10, and reports it as `sleepDebtPenalty`/`sleepDebtHours`. Pass `settings.sleepNeedHours` at every call site — the parameter is trailing and optional, so an omission silently reverts that screen to an 8 h need and disagrees with the rest of the app. Returns `nightsLogged` so the UI can say how much data backs the number. Display bands: green ≤ 1 h · amber ≤ 4 h · red > 4 h.
 
 **`bodyBattery(logs, sessions, date, now?)`** — deterministic, recomputed on render (no background process, **no intraday HR source — the app has none**):
 
@@ -444,7 +473,7 @@ The Anthropic API is called **at most once per target date** (cached in `trainin
 
 - `src/api/anthropic.ts` calls `https://api.anthropic.com/v1/messages` directly with **`fetch`**. We intentionally do **NOT** use `@anthropic-ai/sdk` — it pulls Node built-ins (`stream`, `crypto`, `fs`) into the Metro bundle which on SDK 54 + new arch causes `installTurboModule called with N arguments` runtime crashes. Since the use case is a single daily request with no streaming/tools/caching, `fetch` is sufficient and far safer. **Do not re-introduce the SDK without a fresh compatibility check.**
 - `INSIGHT_MODEL` constant defaults to **`claude-opus-4-7`**. For this single-call/day, ~1KB payload use case, ~$0.005 per call. To cut cost change to `claude-haiku-4-5`.
-- `generateDailyInsight()` builds a 14-day context (sessions + daily logs + weekly load), sends it with a system prompt describing the athlete's stack, and uses `output_config.format: {type: 'json_schema', ...}` to constrain the response shape.
+- `generateDailyInsight()` builds a 14-day context PLUS (2026-08-02) the athlete's **derived routine** (`deriveRoutine`/`describeRoutine` in `training-plan.ts` — training days/week, which weekday holds which activity, typical load per type over 6 weeks) and current state (readiness components, HRV slope, Fitness/Fatigue/Form, ACWR, variety index, consecutive days, sleep debt). **The system prompt's core rule is MODIFY tomorrow's usual session, never replace it** — this athlete trains ~6 days a week by choice and ignored advice to rest. Intensity is the lever, not attendance. Sends it with a system prompt describing the athlete's stack, and uses `output_config.format: {type: 'json_schema', ...}` to constrain the response shape.
 - The response is `{recommendation, reasoning, focus}` where `focus ∈ recovery|training|rest|maintenance`.
 - Cached by **target date** (tomorrow). Calling again without `force: true` returns the cached insight.
 - `DailyInsightCard` on Today shows the cached insight; refresh button calls `generateDailyInsight({force: true})`.

@@ -24,8 +24,9 @@ export function ReadinessCard({ store }: { store: AppStore }) {
     () =>
       calculateReadiness(
         date, store.dailyLogs, store.sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+        settings.sleepNeedHours,
       ),
-    [date, store, settings.defaultWeeklyTargetLoad, settings.weekStartsOn],
+    [date, store, settings.defaultWeeklyTargetLoad, settings.weekStartsOn, settings.sleepNeedHours],
   );
   const band = readinessBand(readiness.score);
 
@@ -35,7 +36,8 @@ export function ReadinessCard({ store }: { store: AppStore }) {
     ? `${Math.round(readiness.recoveryRaw)}${unit}${readiness.hrvBaseline ? ` · base ${Math.round(readiness.hrvBaseline)}${unit}` : ''}`
     : 'no data';
   const sleepActual = readiness.sleepAvg3d != null
-    ? `${readiness.sleepAvg3d.toFixed(1)}h${readiness.sleepQualityAvg3d != null ? ` · Q${Math.round(readiness.sleepQualityAvg3d)}` : ''} avg 3d`
+    ? `${readiness.sleepAvg3d.toFixed(1)}h${readiness.sleepQualityAvg3d != null ? ` · Q${Math.round(readiness.sleepQualityAvg3d)}` : ''} avg 3d${
+      readiness.sleepDebtPenalty ? ` · −${readiness.sleepDebtPenalty} debt` : ''}`
     : 'no data';
   const loadActual = readiness.weeklyLoadAbsolute != null
     ? `${Math.round(readiness.weeklyLoadAbsolute)} pts${readiness.weeklyLoadPercent != null ? ` · ${Math.round(readiness.weeklyLoadPercent)}% of wk` : ''}`

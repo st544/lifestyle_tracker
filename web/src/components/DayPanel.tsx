@@ -40,7 +40,8 @@ export function DayPanel({
     [date, log, store, settings.defaultWeeklyTargetLoad, settings.weekStartsOn],
   );
   const readiness = useMemo(
-    () => calculateReadiness(date, store.dailyLogs, store.sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn),
+    () => calculateReadiness(date, store.dailyLogs, store.sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+      settings.sleepNeedHours),
     [date, store, settings.defaultWeeklyTargetLoad, settings.weekStartsOn],
   );
 

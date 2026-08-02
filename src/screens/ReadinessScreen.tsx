@@ -62,7 +62,7 @@ export default function ReadinessScreen() {
       const dateStr = toDateString(d);
       const r = calculateReadiness(
         dateStr, dailyLogs, sessions,
-        settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+        settings.defaultWeeklyTargetLoad, settings.weekStartsOn, settings.sleepNeedHours,
       );
       out.push({
         date: dateStr,

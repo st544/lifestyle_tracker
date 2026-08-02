@@ -202,6 +202,7 @@ export default function TodayScreen() {
         sessions, settings.competitionDate, 12,
         (d) => calculateReadiness(
           d, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+          settings.sleepNeedHours,
         ).score,
       )
     : undefined;
@@ -230,7 +231,7 @@ export default function TodayScreen() {
   );
   const readiness = calculateReadiness(
     today, dailyLogs, sessions,
-    settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+    settings.defaultWeeklyTargetLoad, settings.weekStartsOn, settings.sleepNeedHours,
   );
 
   const onQuickAdd = (type: SessionType) => {

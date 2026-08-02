@@ -219,7 +219,8 @@ export default function TrendsScreen() {
         if (!log) continue;
         const hasSignal = (log.hrv ?? 0) > 0 || (log.restingHr ?? 0) > 0 || (log.sleepHours ?? 0) > 0;
         if (!hasSignal) continue;
-        scores.push(calculateReadiness(d, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn).score);
+        scores.push(calculateReadiness(d, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+          settings.sleepNeedHours).score);
       }
       const avg = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
       return { label: w.label, value: avg };

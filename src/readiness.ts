@@ -6,15 +6,19 @@
  *   - Readiness : trend-aware, weighted heavily toward HRV + sleep, with
  *                 training load acting as a smaller modifier.
  *
- * Weighting (per user request):
- *     0.50 * recovery   — biggest signal. HRV as a z-score against the user's
- *                         own 30-day ln(rMSSD) mean ± SD (+3-day trend in
- *                         z-space); resting HR is the fallback when HRV is
- *                         missing AND an active modifier (−up to 10) when
- *                         unusually elevated alongside good HRV.
- *     0.35 * sleepTrend — second; uses last 3 nights vs ideal 8h
- *     0.15 * loadBalance — EWMA ACWR (shared curve with wellness); completed
- *                         sessions only, so planned weeks don't move today.
+ * Weighting (v2 — see UPDATE.md §1). Every component must be CONTINUOUS: the
+ * v1 load term returned a flat 100 for any ACWR in 0.80-1.30, which is where
+ * this athlete lives, so 15% of the score was a constant.
+ *     0.40 * recovery — biggest signal. HRV as a z-score against a robust
+ *                       42-day median ln(rMSSD) baseline, plus a multi-day
+ *                       ln(HRV) slope term. Resting HR is the fallback when HRV
+ *                       is missing AND an active modifier (−up to 10) when
+ *                       unusually elevated alongside good HRV.
+ *     0.25 * sleep    — last 3 nights' hours + quality, minus a sleep-debt
+ *                       penalty (−up to 10) for debt beyond 2 h.
+ *     0.20 * fatigue  — Form (fitness − fatigue) from `fitness.ts`. Continuous
+ *                       by construction; cannot plateau the way ACWR did.
+ *     0.15 * rhythm   — consecutive training days since a true rest day.
  * Plus a subtractive "yesterday-strain kicker" (−up to 8) when yesterday's
  * load was > 1.5× the chronic daily rate.
  *
@@ -30,6 +34,7 @@ import { calculateWeeklyLoad, isCompletedSession } from './load';
 import { clamp } from './num';
 import { calculateLoadForm } from './load-form';
 import { calculateFitnessSeries } from './fitness';
+import { DEFAULT_SLEEP_NEED_H, sleepDebt } from './health';
 import {
   weekRange, isInRange, parseDateString, toDateString,
 } from './dates';
@@ -63,6 +68,10 @@ export interface ReadinessBreakdown {
   rhrModifier?: number;
   /** Points subtracted because yesterday was an unusually hard day (0-8). */
   yesterdayKicker?: number;
+  /** Points taken off the SLEEP component for accumulated sleep debt (0-10). */
+  sleepDebtPenalty?: number;
+  /** Accumulated 7-night sleep debt in hours, for display. */
+  sleepDebtHours?: number;
   /** The EWMA ACWR, kept for display/context only — it no longer scores anything. */
   loadAcwr?: number;
   /** Form (fitness − fatigue) that the fatigue component was scored from. */
@@ -273,6 +282,7 @@ export function calculateReadiness(
   sessions: Session[],
   weeklyTarget: number,
   weekStartsOn: 'monday' | 'sunday' = 'sunday',
+  sleepNeedHours: number = DEFAULT_SLEEP_NEED_H,
 ): ReadinessBreakdown {
   const today = dailyLogs.find((l) => l.date === date);
 
@@ -381,7 +391,22 @@ export function calculateReadiness(
     .map((d) => dailyLogs.find((l) => l.date === d)?.sleepQuality)
     .filter((v): v is number => typeof v === 'number' && v > 0)
     .reverse();
-  const sleep = sleepTrendScore(sleepHoursSeq, sleepQualSeq);
+  const sleepBase = sleepTrendScore(sleepHoursSeq, sleepQualSeq);
+
+  // Sleep-debt penalty. `sleepDebt` already existed in health.ts and readiness
+  // ignored it entirely — three good nights after a bad week read the same as
+  // three good nights after a good one. Debt under 2 h is noise; past that it
+  // costs 1.25 points per hour, reaching the full −10 only at the 10 h cap
+  // `sleepDebt` itself imposes. A steeper slope pinned this at −10 on half the
+  // days of the real 21-day window, which is the plateau failure this whole
+  // redesign exists to remove.
+  const debt = sleepDebt(dailyLogs, date, sleepNeedHours);
+  const debtPenalty = debt.nightsLogged >= 3
+    ? Math.min(10, Math.round(Math.max(0, debt.hours - 2) * 1.25))
+    : 0;
+  const sleep = sleepBase.score != null
+    ? { ...sleepBase, score: clamp(sleepBase.score - debtPenalty, 0, 100) }
+    : sleepBase;
 
   // ------------------------------------------------------------------
   // FATIGUE component — Form (fitness − fatigue), NOT the ACWR curve.
@@ -473,6 +498,8 @@ export function calculateReadiness(
     hrvSlope,
     rhrModifier,
     yesterdayKicker,
+    sleepDebtPenalty: debtPenalty > 0 ? debtPenalty : undefined,
+    sleepDebtHours: debt.nightsLogged > 0 ? debt.hours : undefined,
     loadAcwr: hasChronic ? Math.round(acwr * 100) / 100 : undefined,
     formValue: formValue != null ? Math.round(formValue * 10) / 10 : undefined,
     consecutiveTrainingDays: consecutive,

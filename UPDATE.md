@@ -1,6 +1,24 @@
 # UPDATE — Readiness redesign, training-balance rebase, chart targets, routine-aware insight
 
-**Status: SPEC — not yet implemented.** Written 2026-08-02 from the 2026-08-01 export
+**Status: PARTIALLY IMPLEMENTED** — see the checklist immediately below. §§1, 2, 3, 3c, 4, 5, 6, 6c, 6d are done and committed; §6b and §6e remain.
+
+| § | Item | Status |
+|---|---|---|
+| 1 | Training readiness redesign | ✅ done (`bae2e20`; sleep-debt penalty followed later) |
+| 2 | Training balance rebase for a 6-day athlete | ✅ done (`bae2e20`) |
+| 3 | Fitness chart bounds + target guidance (web) | ✅ done (`915ec30`) |
+| 3c | Fitness / Fatigue / Form on the phone | ✅ done (`12817d7`) |
+| 4 | Body battery — corrected calibration | ✅ done (`12817d7`) |
+| 5 | This Week — session dates | ✅ done (`12817d7`) |
+| 6 | Routine-aware daily insight | ✅ done (`1b50988`) |
+| 6b | Health Snapshot expandable + history | ⬜ **remaining** |
+| 6c | Readiness info modal scroll + simplify | ✅ done (`bae2e20`) |
+| 6d | Today header density | ✅ done (`12817d7`) |
+| 6e | Weekly planning templates | ⬜ **remaining** |
+
+§5's per-day load bars on WeekScreen were NOT done — only the session dates. Worth folding into §6b or §6e.
+
+**Original status: SPEC — not yet implemented.** Written 2026-08-02 from the 2026-08-01 export
 (139 sessions, 380 daily logs) plus three weeks of Garmin HRV/sleep CSVs. Every number
 quoted below was measured against that real data, not estimated.
 
@@ -91,6 +109,17 @@ No plateaus anywhere.**
 - Last night 60% / 3-night mean 40%, using the existing `sleepComponentScore`.
 - **New: sleep-debt penalty.** `sleepDebt()` already exists in `src/health.ts` and
   readiness ignores it entirely. Subtract up to 10 points scaled on debt beyond 2 h.
+  - **Implemented 2026-08-02**, later than the rest of §1 — it was specced here and
+    silently skipped in the first pass. `calculateReadiness` gained a trailing
+    optional `sleepNeedHours` (defaulting to `DEFAULT_SLEEP_NEED_H`), threaded from
+    `settings.sleepNeedHours` at all 7 call sites so phone and web cannot disagree.
+  - Slope is **1.25 pts/h beyond 2 h**, reaching −10 only at the 10 h cap `sleepDebt`
+    itself imposes. The first attempt used 2.5 pts/h and pinned the penalty at −10 on
+    10 of 21 days at an 8 h need — the same plateau failure this document exists to
+    remove. At the user's actual setting (7 h) the penalty spans 0–2 over the window;
+    at 7.5 h it spans 0–6.
+  - Surfaced as `· −N debt` on the sleep row of both readiness cards and as a sentence
+    in the phone info modal, so a lowered sleep score is never unexplained.
 
 **Fatigue (20%)**
 - **Delete `loadBalanceFromAcwr` from the readiness path.** Replace with **Form** from
