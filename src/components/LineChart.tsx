@@ -28,6 +28,12 @@ interface Props {
   targetLeft?: number;
   /** Optional dashed horizontal target line on the RIGHT axis. */
   targetRight?: number;
+  /**
+   * Shaded reference bands on the LEFT axis, drawn behind everything. Lets a
+   * chart interpret itself instead of showing a bare line (Friel's Form zones
+   * are the motivating case).
+   */
+  bandsLeft?: Array<{ from: number; to: number; color: string; opacity?: number }>;
   emptyMessage?: string;
 }
 
@@ -42,7 +48,7 @@ interface Props {
  * Built on react-native-svg + Pressable. No gesture-handler dependency.
  */
 export function LineChart({
-  title, subtitle, series, height = 220, targetLeft, targetRight, emptyMessage,
+  title, subtitle, series, height = 220, targetLeft, targetRight, bandsLeft, emptyMessage,
 }: Props) {
   const [w, setW] = useState(0);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
@@ -77,6 +83,18 @@ export function LineChart({
 
   const leftMax = niceMax(Math.max(1, ...leftValues, targetLeft ?? 0));
   const rightMax = niceMax(Math.max(1, ...rightValues, targetRight ?? 0));
+  /**
+   * The left axis used to run 0 → max, which silently drew any NEGATIVE point
+   * below the plot rect — the Form series (fitness − fatigue) is negative most
+   * of the time, so most of that chart escaped downward. `leftMin` is 0 for
+   * every non-negative series, so those charts render exactly as before.
+   */
+  // DATA drives the axis; bands are decoration clipped into whatever range the
+  // data asks for. Letting a band's outer edge widen the axis pushed the floor
+  // to -100 for a series that never went below -28, wasting half the chart.
+  const leftMin = Math.min(0, ...leftValues);
+  const leftFloor = leftMin < 0 ? -niceMax(-leftMin) : 0;
+  const leftSpan = Math.max(1e-6, leftMax - leftFloor);
 
   // X position for a given index
   const xAt = (i: number) => {
@@ -84,9 +102,11 @@ export function LineChart({
     return padL + (i / (xLen - 1)) * innerW;
   };
   const yAt = (v: number, axis: 'left' | 'right' = 'left') => {
-    const max = axis === 'right' ? rightMax : leftMax;
-    if (max <= 0) return padT + innerH;
-    return padT + TOP_INSET + plotH * (1 - v / max);
+    if (axis === 'right') {
+      if (rightMax <= 0) return padT + innerH;
+      return padT + TOP_INSET + plotH * (1 - v / rightMax);
+    }
+    return padT + TOP_INSET + plotH * (1 - (v - leftFloor) / leftSpan);
   };
 
   const handlePress = (e: any) => {
@@ -166,10 +186,35 @@ export function LineChart({
       {w > 0 && (
         <Pressable onPress={handlePress}>
           <Svg width={w} height={height}>
-            {/* Horizontal grid + left y-axis labels (0, mid, max) */}
+            {/* Reference bands (left axis), behind the grid and the lines */}
+            {bandsLeft?.map((b) => {
+              const y1 = yAt(Math.max(b.from, b.to), 'left');
+              const y2 = yAt(Math.min(b.from, b.to), 'left');
+              const top = Math.max(padT + TOP_INSET, Math.min(y1, y2));
+              const bottom = Math.min(padT + innerH, Math.max(y1, y2));
+              if (bottom <= top) return null;
+              return (
+                <Rect
+                  key={`band-${b.from}-${b.to}`}
+                  x={padL} y={top} width={innerW} height={bottom - top}
+                  fill={b.color} opacity={b.opacity ?? 0.13}
+                />
+              );
+            })}
+
+            {/* Zero line, only when the axis actually crosses zero */}
+            {leftFloor < 0 && (
+              <Line
+                x1={padL} x2={padL + innerW}
+                y1={yAt(0, 'left')} y2={yAt(0, 'left')}
+                stroke={colors.textFaint} strokeWidth={1} strokeDasharray="4,4"
+              />
+            )}
+
+            {/* Horizontal grid + left y-axis labels (min, mid, max) */}
             {[0, 0.5, 1].map((frac) => {
               const y = padT + TOP_INSET + plotH * (1 - frac);
-              const leftVal = leftMax * frac;
+              const leftVal = leftFloor + leftSpan * frac;
               return (
                 <G key={`grid-${frac}`}>
                   <Line x1={padL} y1={y} x2={padL + innerW} y2={y}

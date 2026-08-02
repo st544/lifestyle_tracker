@@ -11,7 +11,7 @@ import { getSessions, getSettings, getDailyLogs } from '../storage';
 import { calculateWeeklyLoad, isRecoveryType, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
 import { calculateMonotony } from '../training-plan';
-import { calculateFitnessSeries, currentFitness } from '../fitness';
+import { calculateFitnessSeries, currentFitness, formZone } from '../fitness';
 import { calculateWellness } from '../wellness';
 import { calculateReadiness } from '../readiness';
 import { weekRange, isInRange, toDateString, parseDateString } from '../dates';
@@ -173,6 +173,19 @@ export default function TrendsScreen() {
       yAxis: 'left',
       format: (v) => v.toFixed(0),
     },
+  ];
+
+  /**
+   * Friel's TSB zones behind the Form line, so the chart interprets itself.
+   * Same zones and colours as the web card and `formZone` — the phone had the
+   * line with nothing to read it against.
+   */
+  const FORM_BANDS = [
+    { from: -60, to: -30, color: formZone(-45).color },
+    { from: -30, to: -10, color: formZone(-20).color },
+    { from: -10, to: 5, color: formZone(0).color },
+    { from: 5, to: 25, color: formZone(15).color },
+    { from: 25, to: 60, color: formZone(40).color },
   ];
 
   const monotonySeries: LineSeries[] = [
@@ -396,7 +409,7 @@ export default function TrendsScreen() {
             subtitle="Fitness − fatigue · negative is where fitness is built, positive is race-ready — the same value LOWERS today's readiness"
             series={formSeries}
             height={170}
-            targetLeft={0}
+            bandsLeft={FORM_BANDS}
             emptyMessage="Needs a fitness baseline first."
           />
           <LineChart

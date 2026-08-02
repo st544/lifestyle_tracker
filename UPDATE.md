@@ -264,6 +264,24 @@ tolerant) rather than introducing a second charting approach.
   that is the part read day to day.
 - Same p95 axis treatment and clamping as §3a — the 25-mile hike outlier applies here too.
 
+**As built, plus a bug the first pass shipped.** The chart went in without the zone bands,
+and — worse — `LineChart`'s left axis ran **0 → max** with no negative range, so
+`yAt(negative)` returned a y BELOW the plot rect. Form is negative most of the time:
+**12 of the 26 plotted points were rendering outside the chart**, the exact §3a failure
+mode reproduced on the phone. `LineChart` now scales `min → max` (`leftMin` is 0 for every
+non-negative series, so every other chart in the app renders byte-identically), draws a
+dashed zero line only when the axis crosses zero, and takes an optional `bandsLeft` for
+reference zones. Verified by reimplementing the scale arithmetic against the real weekly
+Form values: 12/26 outside before, **0/26 after**.
+
+The p95 clamping is deliberately NOT ported. The phone samples one point per week end, and
+measured on the real export that alone bounds the series: the daily series reaches
+form −117 / fatigue 181, the weekly-sampled series only −28..24 / max 80. Adding the
+machinery would have been cargo-culting the web's fix for a problem the phone does not
+have. Bands are clipped into the data-driven axis rather than widening it, for the same
+reason — letting a band edge set the floor pushed it to −100 for a series that never went
+below −28.
+
 **Files:** `src/screens/TrendsScreen.tsx`, new `src/components/FitnessCard.tsx`
 
 ---

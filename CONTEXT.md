@@ -103,6 +103,7 @@ Primary user journey:
     │   ├── DurationInput.tsx  # Side-by-side hours + minutes inputs; stores decimal hours
     │   ├── PulseNumber.tsx    # Static text that pulses (scale 1→1.18→1) on value change. NO count-up — replaces AnimatedNumber for stat counts
     │   ├── LineChart.tsx      # Multi-series SVG line chart with tap-to-show tooltip, dual y-axis overlay, null-tolerant gaps
+    │                          # ⚠️ The left axis scales **leftMin → leftMax** where `leftMin = min(0, …data)`. It ran 0 → max until 2026-08-02, which drew every NEGATIVE point below the plot rect (12 of 26 Form points escaped downward). Optional `bandsLeft` draws reference zones, CLIPPED into the data-driven axis — bands must never widen it.
     │   ├── ToastHost.tsx      # Mounted ONCE at app root; subscribes to the toast singleton + animates entries in/out
     │   ├── ElevatedAddTab.tsx # Custom tabBarButton for the center "Add" tab — FAB-style raised primary-color circle
     │   ├── DurationDropdown.tsx # Hours+minutes dropdown (Modal + ScrollView) for hiking duration entry
