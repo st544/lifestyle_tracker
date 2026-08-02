@@ -24,6 +24,7 @@ function toCollections(store: AppStore): SyncCollections {
   return {
     sessions: store.sessions,
     templates: store.templates,
+    weeklyTemplates: store.weeklyTemplates,
     dailyLogs: store.dailyLogs,
     weeklyChecklists: store.weeklyChecklists,
     dailyInsights: store.dailyInsights,

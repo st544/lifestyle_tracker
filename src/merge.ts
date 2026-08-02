@@ -28,12 +28,13 @@
 
 import type {
   DailyInsight, DailyLog, FoodEntry, IgnoredActivity, Recipe, Session, Template,
-  WeeklyChecklist,
+  WeeklyChecklist, WeeklyTemplate,
 } from './types';
 
 export interface SyncCollections {
   sessions: Session[];
   templates: Template[];
+  weeklyTemplates: WeeklyTemplate[];
   dailyLogs: DailyLog[];
   weeklyChecklists: WeeklyChecklist[];
   dailyInsights: DailyInsight[];
@@ -98,6 +99,10 @@ export function mergeStores(
     templates: mergeCollection(
       local.templates, remote.templates, (t) => t.id,
       (t) => ts(t.createdAt), lastPushedAtMs,
+    ),
+    weeklyTemplates: mergeCollection(
+      local.weeklyTemplates, remote.weeklyTemplates, (t) => t.id,
+      (t) => ts(t.updatedAt ?? t.createdAt), lastPushedAtMs,
     ),
     dailyLogs: mergeCollection(
       local.dailyLogs, remote.dailyLogs, (l) => l.date,

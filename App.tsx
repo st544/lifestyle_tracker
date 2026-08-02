@@ -23,6 +23,7 @@ import CsvImportScreen from './src/screens/CsvImportScreen';
 import JsonImportScreen from './src/screens/JsonImportScreen';
 import WellnessScreen from './src/screens/WellnessScreen';
 import ReadinessScreen from './src/screens/ReadinessScreen';
+import PlanningScreen from './src/screens/PlanningScreen';
 import NutritionScreen from './src/screens/NutritionScreen';
 import RecipeBuilderScreen from './src/screens/RecipeBuilderScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
@@ -167,6 +168,7 @@ export default function App() {
             <Root.Screen name="Readiness" component={ReadinessScreen} options={{ title: 'Training Readiness', presentation: 'modal' }} />
             <Root.Screen name="Nutrition" component={NutritionScreen} options={{ title: 'Nutrition', presentation: 'modal' }} />
             <Root.Screen name="RecipeBuilder" component={RecipeBuilderScreen} options={{ title: 'New Recipe', presentation: 'modal' }} />
+            <Root.Screen name="Planning" component={PlanningScreen} options={{ title: 'Planning Mode', presentation: 'modal' }} />
           </Root.Navigator>
           <ToastHost />
         </NavigationContainer>

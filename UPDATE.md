@@ -1,6 +1,6 @@
 # UPDATE — Readiness redesign, training-balance rebase, chart targets, routine-aware insight
 
-**Status: PARTIALLY IMPLEMENTED** — see the checklist immediately below. Everything except §6e is done and committed.
+**Status: IMPLEMENTED** — every section below is built and committed. The one item still open is the per-day load bars on WeekScreen noted under the table.
 
 | § | Item | Status |
 |---|---|---|
@@ -14,7 +14,7 @@
 | 6b | Health Snapshot expandable + history | ✅ done |
 | 6c | Readiness info modal scroll + simplify | ✅ done (`bae2e20`) |
 | 6d | Today header density | ✅ done (`12817d7`) |
-| 6e | Weekly planning templates | ⬜ **remaining** |
+| 6e | Weekly planning templates | ✅ done |
 
 §5's per-day load bars on WeekScreen were NOT done — only the session dates. Worth folding into §6b or §6e.
 
@@ -459,6 +459,29 @@ and let the user switch** before applying, so the default being wrong is never c
 **Files:** `src/types.ts`, `src/storage.ts`, `src/defaults.ts`, new
 `src/screens/PlanningScreen.tsx`, `src/navigation.ts`, `src/screens/AddTabScreen.tsx`
 (entry point)
+
+**As built.** The rules live in a new pure module `src/weekly-template.ts` (the 18th —
+`check-pure-core` updated), so they are testable without RN and available to web later:
+`targetWeek`, `weekOffsetLabel`, `templateDaysFromWeek`, `applyTemplateToWeek`,
+`describeTemplate`.
+
+- **Slots are Monday-first ALWAYS**, independent of `weekStartsOn`. A template describes
+  a routine, not a calendar; if slots followed the setting, flipping it would silently
+  rotate every saved template by a day. `applyTemplateToWeek` maps slot → date, so a
+  Sunday-start week still puts the Monday slot on Monday (verified: with weekStart
+  2026-08-02 the Sunday slot lands on 8/2 and the Monday slot on 8/3).
+- **The Wednesday cutoff is generalised to its intent**: the first three days of YOUR
+  week target that week, after that the next one. Taken literally, "Thu–Sun → next week"
+  breaks for a Sunday-start user — on Sunday it would skip the week that just began.
+  This reduces to exactly Mon–Wed for Monday-start weeks and Sun–Tue for Sunday-start.
+  The header names the week either way and the ‹ › stepper overrides it.
+- **Applying is additive**, skips days that already have that activity in any state
+  except Skipped/Moved, and skips days already past. Verified: re-applying the same
+  template creates 0 sessions, and applying on Thursday only fills Thu–Sat.
+- Cap of 5 is enforced in `saveWeeklyTemplates` (oldest dropped), not just the UI, since
+  sync and import can both introduce templates the screen never saw.
+- `weeklyTemplates` joins `exportAllAsJson` / `importAllFromJson` / `SyncCollections` /
+  the web `AppStore`, so it round-trips through cloud sync like everything else.
 
 ---
 

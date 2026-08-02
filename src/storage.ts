@@ -1,15 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Session, SessionInput, Template, Settings, DEFAULT_SETTINGS,
-  DailyLog, WeeklyChecklist, DailyInsight,
+  DailyLog, WeeklyChecklist, DailyInsight, WeeklyTemplate,
   FoodEntry, Recipe, IgnoredActivity,
 } from './types';
 import { calculateLoadScore, calculateWeeklyLoad, WeeklyLoad } from './load';
+import { MAX_WEEKLY_TEMPLATES } from './weekly-template';
 import { weekRange, isInRange, toDateString } from './dates';
 
 const KEYS = {
   sessions: 'training_sessions',
   templates: 'training_templates',
+  weeklyTemplates: 'training_weekly_templates',
   settings: 'training_settings',
   dailyLogs: 'training_daily_logs',
   weeklyChecklists: 'training_weekly_checklists',
@@ -238,6 +240,59 @@ export async function addTemplate(
 export async function deleteTemplate(id: string): Promise<void> {
   const all = await getTemplates();
   await saveTemplates(all.filter((t) => t.id !== id));
+}
+
+// --- Weekly planning templates ---
+
+export async function getWeeklyTemplates(): Promise<WeeklyTemplate[]> {
+  const raw = await AsyncStorage.getItem(KEYS.weeklyTemplates);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as WeeklyTemplate[];
+    if (!Array.isArray(parsed)) return [];
+    // Defensive: a stored template with the wrong shape would crash the grid.
+    return parsed.filter((t) => t && Array.isArray(t.days) && t.days.length === 7);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Persist the full list, enforcing MAX_WEEKLY_TEMPLATES here rather than only
+ * in the UI — sync and import can both introduce templates the screen never saw.
+ * The OLDEST are dropped, so a freshly saved template always survives.
+ */
+export async function saveWeeklyTemplates(templates: WeeklyTemplate[]): Promise<void> {
+  const capped = templates.length <= MAX_WEEKLY_TEMPLATES
+    ? templates
+    : [...templates]
+      .sort((a, b) => (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt))
+      .slice(0, MAX_WEEKLY_TEMPLATES);
+  await AsyncStorage.setItem(KEYS.weeklyTemplates, JSON.stringify(capped));
+}
+
+/** Insert or update by id. Returns the stored record. */
+export async function upsertWeeklyTemplate(
+  input: Omit<WeeklyTemplate, 'createdAt' | 'updatedAt'> & Partial<Pick<WeeklyTemplate, 'createdAt'>>,
+): Promise<WeeklyTemplate> {
+  const all = await getWeeklyTemplates();
+  const now = new Date().toISOString();
+  const existing = all.find((t) => t.id === input.id);
+  const record: WeeklyTemplate = {
+    ...input,
+    createdAt: existing?.createdAt ?? input.createdAt ?? now,
+    updatedAt: now,
+  };
+  const next = existing
+    ? all.map((t) => (t.id === record.id ? record : t))
+    : [...all, record];
+  await saveWeeklyTemplates(next);
+  return record;
+}
+
+export async function deleteWeeklyTemplate(id: string): Promise<void> {
+  const all = await getWeeklyTemplates();
+  await saveWeeklyTemplates(all.filter((t) => t.id !== id));
 }
 
 // --- Settings ---
@@ -521,11 +576,12 @@ export async function deleteRecipe(id: string): Promise<void> {
  */
 export async function exportAllAsJson(): Promise<string> {
   const [
-    sessions, templates, dailyLogs, weeklyChecklists, dailyInsights, settings,
+    sessions, templates, weeklyTemplates, dailyLogs, weeklyChecklists, dailyInsights, settings,
     foodEntries, recipes, ignoredActivities,
   ] = await Promise.all([
     getSessions(),
     getTemplates(),
+    getWeeklyTemplates(),
     getDailyLogs(),
     getWeeklyChecklists(),
     getDailyInsights(),
@@ -545,6 +601,7 @@ export async function exportAllAsJson(): Promise<string> {
     schemaVersion: 1,
     sessions,
     templates,
+    weeklyTemplates,
     dailyLogs,
     weeklyChecklists,
     dailyInsights,
@@ -560,6 +617,7 @@ export interface ImportResult {
   sessions: number;
   dailyLogs: number;
   templates: number;
+  weeklyTemplates: number;
   foodEntries: number;
   recipes: number;
   weeklyChecklists: number;
@@ -600,16 +658,17 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
   };
 
   const [
-    curSessions, curTemplates, curLogs, curChecklists, curInsights, curSettings,
-    curFood, curRecipes, curIgnored,
+    curSessions, curTemplates, curWeeklyTemplates, curLogs, curChecklists, curInsights,
+    curSettings, curFood, curRecipes, curIgnored,
   ] = await Promise.all([
-    getSessions(), getTemplates(), getDailyLogs(), getWeeklyChecklists(),
+    getSessions(), getTemplates(), getWeeklyTemplates(), getDailyLogs(), getWeeklyChecklists(),
     getDailyInsights(), getSettings(), getFoodEntries(), getRecipes(),
     getIgnoredActivities(),
   ]);
 
   const nextSessions = mergeById(curSessions, data.sessions);
   const nextTemplates = mergeById(curTemplates, data.templates);
+  const nextWeeklyTemplates = mergeById(curWeeklyTemplates, data.weeklyTemplates);
   const nextFood = mergeById(curFood, data.foodEntries);
   const nextRecipes = mergeById(curRecipes, data.recipes);
   const nextLogs = mergeByKey<DailyLog>(curLogs, data.dailyLogs, (l) => l.date);
@@ -620,6 +679,7 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
   await Promise.all([
     saveSessions(nextSessions),
     saveTemplates(nextTemplates),
+    saveWeeklyTemplates(nextWeeklyTemplates),
     saveDailyLogs(nextLogs),
     saveWeeklyChecklists(nextChecklists),
     saveDailyInsights(nextInsights),
@@ -637,6 +697,7 @@ export async function importAllFromJson(json: string): Promise<ImportResult> {
     sessions: Array.isArray(data.sessions) ? data.sessions.length : 0,
     dailyLogs: Array.isArray(data.dailyLogs) ? data.dailyLogs.length : 0,
     templates: Array.isArray(data.templates) ? data.templates.length : 0,
+    weeklyTemplates: Array.isArray(data.weeklyTemplates) ? data.weeklyTemplates.length : 0,
     foodEntries: Array.isArray(data.foodEntries) ? data.foodEntries.length : 0,
     recipes: Array.isArray(data.recipes) ? data.recipes.length : 0,
     weeklyChecklists: Array.isArray(data.weeklyChecklists) ? data.weeklyChecklists.length : 0,

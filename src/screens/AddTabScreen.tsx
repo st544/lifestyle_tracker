@@ -86,11 +86,18 @@ export default function AddTabScreen() {
 
       <Section title="Plan ahead">
         <Pressable
+          style={[styles.planBtn, styles.planBtnPrimary]}
+          onPress={() => nav.navigate('Planning')}
+        >
+          <Ionicons name="grid-outline" size={18} color="#0B0F14" />
+          <Text style={styles.planBtnPrimaryText}>Planning mode — plan a whole week</Text>
+        </Pressable>
+        <Pressable
           style={styles.planBtn}
           onPress={() => nav.navigate('AddSession', { date: today, startStatus: 'Planned' })}
         >
           <Ionicons name="calendar-outline" size={18} color={colors.text} />
-          <Text style={styles.planBtnText}>Plan a future session</Text>
+          <Text style={styles.planBtnText}>Plan a single session</Text>
         </Pressable>
       </Section>
 
@@ -159,6 +166,8 @@ const styles = StyleSheet.create({
     paddingVertical: 14, borderWidth: 1, borderColor: colors.border,
   },
   planBtnText: { color: colors.text, fontWeight: '700' },
+  planBtnPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
+  planBtnPrimaryText: { color: '#0B0F14', fontWeight: '800' },
 
   tplCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   tplTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

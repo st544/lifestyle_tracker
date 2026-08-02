@@ -40,11 +40,12 @@ Primary user journey:
 ├── tsconfig.json
 ├── CONTEXT.md
 └── src/
-    ├── types.ts               # Session (incl. source/externalId/importSig import-provenance), Template, Settings, DailyLog, WeeklyChecklist, DailyInsight
+    ├── types.ts               # Session (incl. source/externalId/importSig import-provenance), Template, WeeklyTemplate, Settings, DailyLog, WeeklyChecklist, DailyInsight
     ├── theme.ts               # colors, typeColors, typeIcons, zelda palette, rupeePalette
     ├── defaults.ts            # TYPE_DEFAULTS, QUICK_ADD_TYPES, ALL_TYPES
     ├── dates.ts               # weekRange, toDateString, formatTime, etc.
     ├── fitness.ts             # Fitness/Fatigue/Form (Banister PMC): 42-day vs 7-day EWMA of daily load + Friel TSB zones. See the section below — this is NOT the same thing as load-form.ts's ACWR
+    ├── weekly-template.ts     # Weekly planning templates: `targetWeek` (which week a template defaults to), `weekOffsetLabel`, `templateDaysFromWeek`, `applyTemplateToWeek` (additive-only), `describeTemplate`. Slots are ALWAYS Monday-first regardless of `weekStartsOn` — see the section below
     ├── training-plan.ts       # Foster monotony/strain (`calculateMonotony`, `monotonyBand`) + competition phasing (`competitionPhase`, `phaseWeeklyTarget`) + `competitionRetrospective` — the athlete-facing feedback layer
     ├── notifications.ts       # Morning readiness reminder (expo-notifications; NATIVE — needs an EAS rebuild). Not pure; fails soft everywhere
     ├── num.ts                 # `clamp` + `round1` — shared numeric helpers. Both had drifted into several private copies; one home means one definition
@@ -113,7 +114,8 @@ Primary user journey:
         ├── TodayScreen.tsx        # hero: date + glowing HolyMoonlightSword (left), streak flame chip + days-ring + Goals/Backfill/⚙ (right); order: TrainingReadinessCard → DailyLogRow → HealthSnapshotCard → CompetitionCard (only when a competition date is set) → AcwrCard (rolling, with optimal-band progress) → MonotonyCard → DailyInsightCard → Quick add → sessions (planned taps open PlannedSessionModal) → This week → Nutrition; pull-to-refresh burst
         ├── CalendarScreen.tsx     # month view — `CalendarList` (horizontal, pagingEnabled) so month swipes are a smooth native slide, not a jump-cut; custom day cells (original-size activity dots); each day's WELLNESS score renders as a small square (un-rounded) NEON-outlined tint around the date number (not a dot); today marker gated to the active month; streak chips with a continuous gradient sheen (flame icon uses the activity `tint` — an earlier pass changed it to fire-orange `#FFA51E` and the owner asked for the original back); milestone overlay (4/12/26/52 weeks)
         ├── DayDetailScreen.tsx    # tap a day → quick-add; ‹ › day-stepper row (+ "Today" jump chip) at the top — date is LOCAL STATE seeded from the route param, everything keys off it; tapping a PLANNED session opens PlannedSessionModal (styled sheet: load + weekly-load jump + animated Mark completed)
-        ├── AddTabScreen.tsx       # tiles per type, "Plan a session", templates list
+        ├── AddTabScreen.tsx       # tiles per type, Planning-mode + single-session plan buttons, session-templates list
+        ├── PlanningScreen.tsx     # Planning Mode — target-week grid with a ‹ › stepper, saved weekly templates (max 5) with one-tap Apply, "save this week as a template", and a full-screen day-by-day template editor
         ├── AddSessionScreen.tsx   # one-screen form with live load preview, save morphs into checkmark + triforce burst. ⚠️ The preview's `loadInput` MUST include `hrZoneTimes` — omitting it (the bug through v6) made an imported Run/BJJ score on the manual RPE path here while storage scored it on the HR path, so the editor and the session card showed different numbers and RPE looked far more influential than it is. Duration control is per type: h:m:s `DurationWheel` for Run · `DurationDropdown` for Hiking · ±5/±15 stepper otherwise
         ├── WeekScreen.tsx         # totals, animated LoadBar, meal-prep checkbox, workout/recovery/miles, counts by type — week navigator; two `AcwrCard`s (as-of-displayed-week's-end, and an always-rolling last-7-days reading) — only the **week** card receives `weekLoad`, so the optimal-band progress bar appears once and reflects the *displayed* week; the rolling card is gauge-only by design, don't add a second band bar; tapping the **Target** stat opens a modal to edit the global weekly load target (applies to every week)
         ├── TrendsScreen.tsx       # 4/8/12/26-week charts: weekly load, COMBINED acute-vs-chronic EWMA line, sessions, minutes, miles; wellness-over-time overlay (Daily mode gets 1w/4w/8w span chips that snap back to the global range on Weekly avg); weekly HRV/sleep/quality/wellness + Training Readiness line; By activity covers BJJ/Lift/Run/Rock Climb. Charts measure an INNER view for the SVG width (padded-card measuring overflowed the plot)
@@ -131,7 +133,7 @@ Primary user journey:
 ├── scripts/
 │   ├── build-icon.mjs          # SOURCE OF TRUTH for the app icon — regenerates assets/icon.png (full-bleed), icon-foreground.png (transparent, Android adaptive layer) and icon.svg from ~12 lines of geometry. Run `node scripts/build-icon.mjs` after any change; never hand-edit the PNGs
 │   ├── dump-icu.mjs            # dumps raw intervals.icu payloads to icu-dump/ (gitignored) — how the load model gets calibrated against live data
-│   ├── check-pure-core.mjs     # guards that the 17 shared pure modules stay RN/expo-free (web/ imports them directly) — `health` + `num` + `training-plan` + `fitness` added alongside types/dates/load/load-form/hrv/wellness/readiness/rpe/csv/theme/messages/merge/defaults
+│   ├── check-pure-core.mjs     # guards that the 18 shared pure modules stay RN/expo-free (web/ imports them directly) — `health` + `num` + `training-plan` + `fitness` + `weekly-template` added alongside types/dates/load/load-form/hrv/wellness/readiness/rpe/csv/theme/messages/merge/defaults
 │   └── merge.test.ts           # unit tests for src/merge.ts's LWW + resurrection-guard reconciliation
 └── web/                        # Vite + React + TS dashboard — separate npm project, NOT part of the Expo bundle
     ├── package.json  vite.config.ts  tsconfig.json  index.html
@@ -334,6 +336,34 @@ Weights are now **Recovery 40 · Sleep 25 · Fatigue 20 · Rhythm 15**, all cont
 ⚠️ **The sign convention on Form differs between two screens, deliberately.** The fitness chart labels −10 to −30 **"Optimal"** because that is where adaptation happens; readiness treats the same value as **less capacity today**. Both are correct — they ask different questions. This is the single most confusable thing in the app and both info modals say so.
 
 Today reads **74** (was 80). Spread across 21 days widened to **61–95**. It does **not** reproduce Garmin's 44 — different model, different inputs — and no claim is made that it should.
+
+## Weekly planning templates (`src/weekly-template.ts`)
+
+A saved seven-day routine stamped onto a week as **Planned** sessions. Storage key
+`training_weekly_templates`, capped at **5** — enforced in `saveWeeklyTemplates`, not
+just the UI, because sync and import can both introduce templates the screen never saw.
+`weeklyTemplates` is part of `exportAllAsJson` / `importAllFromJson` / `SyncCollections`
+/ the web `AppStore`, so it round-trips through cloud sync like every other collection.
+
+Two decisions worth not undoing:
+
+- **Slots are Monday-first ALWAYS** (`days[0]` = Monday), independent of `weekStartsOn`.
+  A template describes a ROUTINE, not a calendar; if slots followed the setting, flipping
+  it would silently rotate every saved template by a day. `applyTemplateToWeek` maps slot
+  index → date, so a Sunday-start week still puts the Monday slot on Monday.
+- **Applying is additive and never destructive.** It only adds Planned sessions, skips a
+  day that already holds that activity in any state except `Skipped`/`Moved`, and skips
+  days already past. Re-applying the same template is therefore a no-op, not a duplicate
+  factory.
+
+`targetWeek` implements the Wednesday cutoff **as its intent, not its letter**: the first
+three days of YOUR week target that week, after that the next one. Read literally,
+"Thu–Sun → next week" breaks for a Sunday-start user — on Sunday it would skip the week
+that just began. The generalisation reduces to exactly Mon–Wed for Monday-start weeks and
+Sun–Tue for Sunday-start ones. The header still names the week (`weekOffsetLabel`) and the
+stepper still overrides it, because a wrong default must never be expensive.
+
+---
 
 ## Training balance — Foster monotony & strain (`src/training-plan.ts`)
 

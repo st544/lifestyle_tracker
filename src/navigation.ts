@@ -28,4 +28,5 @@ export type RootStackParamList = {
   Readiness: undefined;
   Nutrition: { date?: string } | undefined;
   RecipeBuilder: undefined;
+  Planning: undefined;
 };

@@ -95,6 +95,28 @@ export interface Template {
   createdAt: string;
 }
 
+/** One planned activity in a weekly template's day slot. */
+export interface WeeklyTemplateSlot {
+  type: SessionType;
+  subtype?: string;
+  /** Falls back to TYPE_DEFAULTS when absent. */
+  durationMinutes?: number;
+  intensity?: number;
+}
+
+/**
+ * A saved seven-day routine, stamped onto a week as Planned sessions.
+ * `days` is ALWAYS Monday-first (index 0 = Monday) regardless of the
+ * `weekStartsOn` setting — see the note in `src/weekly-template.ts`.
+ */
+export interface WeeklyTemplate {
+  id: string;
+  name: string;
+  days: WeeklyTemplateSlot[][];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Settings {
   defaultWeeklyTargetLoad: number;
   weekStartsOn: 'monday' | 'sunday';

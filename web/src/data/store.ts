@@ -1,6 +1,6 @@
 import type {
   Session, Template, DailyLog, WeeklyChecklist, DailyInsight,
-  FoodEntry, Recipe, IgnoredActivity, Settings,
+  FoodEntry, Recipe, IgnoredActivity, Settings, WeeklyTemplate,
 } from '@app/types';
 
 /** Settings minus the fields exportAllAsJson() strips (API keys / secrets). */
@@ -15,6 +15,7 @@ export interface AppStore {
   schemaVersion: number;
   sessions: Session[];
   templates: Template[];
+  weeklyTemplates: WeeklyTemplate[];
   dailyLogs: DailyLog[];
   weeklyChecklists: WeeklyChecklist[];
   dailyInsights: DailyInsight[];
@@ -60,6 +61,7 @@ export function parseExport(json: string): AppStore {
     schemaVersion: typeof d.schemaVersion === 'number' ? d.schemaVersion : 1,
     sessions: asArray<Session>(d.sessions),
     templates: asArray<Template>(d.templates),
+    weeklyTemplates: asArray<WeeklyTemplate>(d.weeklyTemplates),
     dailyLogs: asArray<DailyLog>(d.dailyLogs),
     weeklyChecklists: asArray<WeeklyChecklist>(d.weeklyChecklists),
     dailyInsights: asArray<DailyInsight>(d.dailyInsights),

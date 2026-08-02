@@ -17,9 +17,9 @@
 import { mergeStores, type SyncCollections } from '../merge';
 import {
   exportAllAsJson, getDailyInsights, getDailyLogs, getFoodEntries, getIgnoredActivities,
-  getRecipes, getSessions, getSettings, getTemplates, getWeeklyChecklists,
+  getRecipes, getSessions, getSettings, getTemplates, getWeeklyChecklists, getWeeklyTemplates,
   saveDailyInsights, saveDailyLogs, saveFoodEntries, saveIgnoredActivities, saveRecipes,
-  saveSessions, saveSettings, saveTemplates, saveWeeklyChecklists,
+  saveSessions, saveSettings, saveTemplates, saveWeeklyChecklists, saveWeeklyTemplates,
 } from '../storage';
 
 /** Debounce: skip a push if one ran within this many milliseconds. */
@@ -136,15 +136,15 @@ export async function pullCloudSync(force = false): Promise<PullResult> {
  */
 async function mergeRemoteIntoStorage(remote: Partial<SyncCollections>): Promise<void> {
   const [
-    s, sessions, templates, dailyLogs, weeklyChecklists, dailyInsights,
+    s, sessions, templates, weeklyTemplates, dailyLogs, weeklyChecklists, dailyInsights,
     foodEntries, recipes, ignoredActivities,
   ] = await Promise.all([
     getSettings(),
-    getSessions(), getTemplates(), getDailyLogs(), getWeeklyChecklists(), getDailyInsights(),
-    getFoodEntries(), getRecipes(), getIgnoredActivities(),
+    getSessions(), getTemplates(), getWeeklyTemplates(), getDailyLogs(), getWeeklyChecklists(),
+    getDailyInsights(), getFoodEntries(), getRecipes(), getIgnoredActivities(),
   ]);
   const local: SyncCollections = {
-    sessions, templates, dailyLogs, weeklyChecklists, dailyInsights,
+    sessions, templates, weeklyTemplates, dailyLogs, weeklyChecklists, dailyInsights,
     foodEntries, recipes, ignoredActivities,
   };
   const lastPushedAtMs = s.cloudLastPushedAt ? Date.parse(s.cloudLastPushedAt) : 0;
@@ -153,6 +153,7 @@ async function mergeRemoteIntoStorage(remote: Partial<SyncCollections>): Promise
   await Promise.all([
     saveSessions(merged.sessions),
     saveTemplates(merged.templates),
+    saveWeeklyTemplates(merged.weeklyTemplates),
     saveDailyLogs(merged.dailyLogs),
     saveWeeklyChecklists(merged.weeklyChecklists),
     saveDailyInsights(merged.dailyInsights),

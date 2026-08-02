@@ -19,7 +19,7 @@ function session(overrides: Partial<Session>): Session {
 
 function emptyCollections(): SyncCollections {
   return {
-    sessions: [], templates: [], dailyLogs: [], weeklyChecklists: [], dailyInsights: [],
+    sessions: [], templates: [], weeklyTemplates: [], dailyLogs: [], weeklyChecklists: [], dailyInsights: [],
     foodEntries: [], recipes: [], ignoredActivities: [],
   };
 }
