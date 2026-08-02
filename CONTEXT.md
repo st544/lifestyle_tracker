@@ -43,7 +43,7 @@ Primary user journey:
     ├── types.ts               # Session (incl. source/externalId/importSig import-provenance), Template, WeeklyTemplate, Settings, DailyLog, WeeklyChecklist, DailyInsight
     ├── theme.ts               # colors, typeColors, typeIcons, zelda palette, rupeePalette
     ├── defaults.ts            # TYPE_DEFAULTS, QUICK_ADD_TYPES, ALL_TYPES
-    ├── dates.ts               # weekRange, toDateString, formatTime, etc.
+    ├── dates.ts               # weekRange, toDateString, formatTime, `splitDuration`/`formatDuration` — **`Session.durationMinutes` is FRACTIONAL and carries seconds** (43:38 is stored as 43.6333…, not 44). The intervals.icu import rounded to whole minutes until 2026-08-02; never re-introduce `Math.round(sec / 60)`.
     ├── fitness.ts             # Fitness/Fatigue/Form (Banister PMC): 42-day vs 7-day EWMA of daily load + Friel TSB zones. See the section below — this is NOT the same thing as load-form.ts's ACWR
     ├── weekly-template.ts     # Weekly planning templates: `targetWeek` (which week a template defaults to), `weekOffsetLabel`, `templateDaysFromWeek`, `applyTemplateToWeek` (additive-only), `describeTemplate`. Slots are ALWAYS Monday-first regardless of `weekStartsOn` — see the section below
     ├── training-plan.ts       # Foster monotony/strain (`calculateMonotony`, `monotonyBand`) + competition phasing (`competitionPhase`, `phaseWeeklyTarget`) + `competitionRetrospective` — the athlete-facing feedback layer
@@ -56,6 +56,7 @@ Primary user journey:
     ├── hrv.ts                 # rollingHrvBaseline/rollingRestingHrBaseline (legacy fallbacks) + hrvLnStats/rhrStats/hrvZ/rhrZ/zToScore — the statistical (mean±SD → z-score) recovery machinery shared by wellness + readiness + health
     ├── readiness.ts           # calculateReadiness, readinessBand — 0-100 weighted **40/25/20/15 recovery/sleep/fatigue/rhythm** (v2, 2026-08-02). Recovery = HRV z-score + multi-day SLOPE + RHR modifier; fatigue = **Form** from fitness.ts (NOT ACWR — see below); rhythm = consecutive training days; minus a yesterday-strain kicker (−≤8)
     ├── health.ts              # sleepDebt (7-night accounting vs the Settings sleep need) + bodyBattery (modeled intraday drain: sleep+recovery morning charge − awake/training drain) + bodyBatteryRange/bodyBatteryHistory/overnightCharge + batteryBand — feeds the Health Snapshot card
+    │                          # ⚠️ **intervals.icu reports SEVEN HR zones, not five** — Friel's model. Confirmed from `activity-bjj-detail.json`: `icu_hr_zones = [145,153,162,171,176,181,190]` against `lthr = 172`, i.e. upper bounds at 84/89/94/99/102/105/110% of threshold. **Zones 5-7 are Z5a/Z5b/Z5c, three sub-bands of Zone 5**, so the UI collapses them (`displayHrZones` in load.ts) into the five zones Garmin shows. `hrZoneTimes` itself keeps all seven — the load model's zone-intensity factor is calibrated against that raw distribution and collapsing it there would rescale every imported Run and BJJ.
     ├── rpe.ts                 # estimateRpe, estimateRpeFromZones, **estimateRpeForBjj**, inferRunSubtype, inferRunSubtypeFromStats — RPE + run-subtype inference shared by intervals-icu-sync. BJJ has its own estimator: most of a class is Z1 drilling/standing around, so it reads the WORKING portion (Z2+) and how much of the class that was, then biases on peak HR. Typical outputs: technique night 4 · normal class 6 · hard sparring 7 · competition 8
     ├── csv.ts                 # parseCsv — column auto-detection + row coercion for HRV/sleep import
     ├── wellness-insight.ts    # generateWellnessInsight — rule-based 7-day analysis (headline + body + tone, no API call)
@@ -76,6 +77,7 @@ Primary user journey:
     ├── components/
     │   ├── Section.tsx        # Section header + Card container
     │   ├── InfoModal.tsx     # Centered info popup. ⚠️ Its ScrollView uses `flexShrink: 1`, NOT `maxHeight: '100%'` — a percentage max-height gives no bounded height inside the card's own maxHeight, so content grew past it and was silently clipped by `overflow: hidden` with no scrollbar. Affected every info modal in the app
+    │                          # ⚠️ **Never wrap a scrollable in a Pressable.** The dismiss-on-tap-outside target must be an absolutely-positioned SIBLING behind the card, never an ancestor of it: a Pressable ancestor claims the touch responder on Android and the ScrollView inside silently stops scrolling. That froze the InfoModal body AND all three DurationWheel columns. The backdrop also carries NO padding — an absolute child is laid out inside the parent's padding box, so padding leaves a dead ring that ignores taps; the inset comes from the card's own width.
     │   ├── Pill.tsx           # Animated chip with press scale + haptic
     │   ├── LoadBar.tsx        # Animated dual-fill bar (completed + projected) with zone-flash
     │   ├── QuickAddBar.tsx    # Horizontal scroll of animated quick-add buttons

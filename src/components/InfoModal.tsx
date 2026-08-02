@@ -22,9 +22,16 @@ interface Props {
 export function InfoModal({ visible, onClose, title, accent = colors.primary, children }: Props) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        {/* Stop propagation so taps inside the card don't dismiss it. */}
-        <Pressable style={styles.card} onPress={() => {}}>
+      <View style={styles.backdrop}>
+        {/*
+          Tap-outside-to-dismiss is a SIBLING behind the card, not an ancestor
+          of it. Wrapping the card in a Pressable (the old shape) makes that
+          Pressable claim the touch responder on Android, so the ScrollView
+          below it never scrolls — the info panel looked cut off with a dead
+          scrollbar. Nothing above a scrollable may be a Pressable.
+        */}
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={styles.card}>
           <View style={styles.header}>
             <View style={styles.titleRow}>
               <Ionicons name="information-circle" size={20} color={accent} />
@@ -42,8 +49,8 @@ export function InfoModal({ visible, onClose, title, accent = colors.primary, ch
           >
             {children}
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }
@@ -69,10 +76,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000AA',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: spacing.lg,
+    // NO padding here: the dismiss Pressable is absolutely positioned, and an
+    // absolute child is laid out inside the parent's padding box — padding here
+    // would leave a dead ring around the sheet that ignores taps. The inset
+    // lives on the sheet instead.
   },
   card: {
-    width: '100%',
+    // Percentage width, NOT width:100% + margins — the parent centres this and
+    // margins on a full-width child overflow. The gap at the screen edge is
+    // part of the dismiss target now, so it has to come from the width.
+    width: '90%',
     maxWidth: 420,
     maxHeight: '80%',
     backgroundColor: colors.surface,

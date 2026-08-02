@@ -3,15 +3,16 @@ import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fontSize, radius, spacing } from '../theme';
 import { InfoModal, InfoSection, infoStyles } from './InfoModal';
-import { hrZoneRanges, isTypicalHrProfile, HrLoadImpact } from '../load';
-import { normalizeZoneTimes } from '../rpe';
+import { displayHrZones, isTypicalHrProfile, HrLoadImpact } from '../load';
 import * as haptics from '../haptics';
 
 interface Props {
   avgHr?: number;
   maxHr?: number;
   hrZoneTimes?: number[];
-  /** The user's own max HR (Settings) — used to label each zone in bpm. */
+  /** Zone upper bounds in bpm from intervals.icu, when the import carried them. */
+  hrZoneBounds?: number[];
+  /** The user's own max HR (Settings) — the fallback when no bounds were stored. */
   userMaxHr?: number;
   /** What this HR profile did to the session's load, when the activity uses it. */
   impact?: HrLoadImpact;
@@ -31,16 +32,18 @@ const zoneColor = (i: number, n: number) =>
  * opened session carries HR data (intervals.icu imports).
  */
 export function HrSummaryCard({
-  avgHr, maxHr, hrZoneTimes, userMaxHr, impact, activityLabel,
+  avgHr, maxHr, hrZoneTimes, hrZoneBounds, userMaxHr, impact, activityLabel,
 }: Props) {
   const [infoOpen, setInfoOpen] = useState(false);
 
-  const normalized = normalizeZoneTimes(hrZoneTimes);
-  const zones = normalized?.seconds ?? [];
-  const hasZones = normalized != null;
+  // FIVE zones, always. intervals.icu reports Friel's seven, whose top three are
+  // Z5a/Z5b/Z5c — sub-bands of Zone 5, not a "Z6" and "Z7" the watch never shows.
+  const display = displayHrZones(hrZoneTimes, hrZoneBounds, userMaxHr ?? 190);
+  const zones = display?.times ?? [];
+  const hasZones = display != null;
   if (avgHr == null && maxHr == null && !hasZones) return null;
 
-  const ranges = hrZoneRanges(userMaxHr ?? 190, Math.max(1, zones.length || 5));
+  const ranges = display?.ranges ?? [];
 
   const fmtMin = (sec: number) => {
     const m = Math.round(sec / 60);
@@ -115,18 +118,23 @@ export function HrSummaryCard({
           </Text>
         </InfoSection>
 
-        <InfoSection heading={`Your zones (max HR ${userMaxHr ?? 190} bpm)`}>
+        <InfoSection heading={hrZoneBounds?.length
+          ? 'Your zones (from intervals.icu)'
+          : `Your zones (max HR ${userMaxHr ?? 190} bpm)`}>
           {ranges.map((r, i) => (
             <View key={i} style={styles.zoneInfoRow}>
-              <View style={[styles.legendDot, { backgroundColor: zoneColor(i, ranges.length) }]} />
-              <Text style={infoStyles.body}>
+              <View style={[styles.legendDot, styles.zoneInfoDot, { backgroundColor: zoneColor(i, ranges.length) }]} />
+              <Text style={[infoStyles.body, styles.zoneInfoText]}>
                 <Text style={infoStyles.bold}>Z{i + 1}</Text>
                 {`  ${r.lo}–${r.hi} bpm  ·  ${ZONE_NAMES[i] ?? ''}`}
               </Text>
             </View>
           ))}
           <Text style={[infoStyles.body, styles.zoneNote]}>
-            Change your max HR in Settings and these bands move with it.
+            {hrZoneBounds?.length
+              ? 'These are the exact bands intervals.icu used for this activity. It splits Zone 5 into three '
+                + 'sub-bands internally (Friel Z5a/b/c); they are shown here merged, the way your watch shows them.'
+              : 'Estimated from your max HR — change it in Settings and these bands move with it.'}
           </Text>
         </InfoSection>
 
@@ -204,11 +212,16 @@ const styles = StyleSheet.create({
   impactValue: { fontSize: fontSize.md, fontWeight: '800' },
   impactMult: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '700' },
 
-  zoneInfoRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
+  // `alignItems: 'center'` + an unbounded Text made a long zone line overflow
+  // its row and collide with the next one. flex-start + flex:1 lets it wrap.
+  zoneInfoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 6 },
+  zoneInfoText: { flex: 1 },
   zoneNote: { marginTop: 6 },
 
   legend: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
+  // Same dot, nudged down to sit on the first line of a WRAPPING info row.
+  zoneInfoDot: { marginTop: 6 },
   legendText: { color: colors.textDim, fontSize: fontSize.xs, fontWeight: '600' },
 });

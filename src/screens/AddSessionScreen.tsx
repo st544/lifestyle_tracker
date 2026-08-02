@@ -77,7 +77,9 @@ export default function AddSessionScreen() {
   const [editingId] = useState<string | undefined>(params.sessionId);
   // Read-only HR data carried by imported sessions (intervals.icu) — shown in
   // the HR summary card; preserved through edits (updateSession merges).
-  const [hrData, setHrData] = useState<{ avgHr?: number; maxHr?: number; hrZoneTimes?: number[] } | null>(null);
+  const [hrData, setHrData] = useState<
+    { avgHr?: number; maxHr?: number; hrZoneTimes?: number[]; hrZoneBounds?: number[] } | null
+  >(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [allSessions, setAllSessions] = useState<Session[]>([]);
   const [saveBurst, setSaveBurst] = useState(0);
@@ -112,7 +114,10 @@ export default function AddSessionScreen() {
           setHikingDifficulty(existing.hikingDifficulty ?? DEFAULT_HIKING_DIFFICULTY);
           setSteps(existing.steps !== undefined ? String(existing.steps) : '');
           if (existing.avgHr != null || existing.maxHr != null || existing.hrZoneTimes?.length) {
-            setHrData({ avgHr: existing.avgHr, maxHr: existing.maxHr, hrZoneTimes: existing.hrZoneTimes });
+            setHrData({
+              avgHr: existing.avgHr, maxHr: existing.maxHr,
+              hrZoneTimes: existing.hrZoneTimes, hrZoneBounds: existing.hrZoneBounds,
+            });
           }
         }
       }
@@ -646,6 +651,7 @@ export default function AddSessionScreen() {
             avgHr={hrData.avgHr}
             maxHr={hrData.maxHr}
             hrZoneTimes={hrData.hrZoneTimes}
+            hrZoneBounds={hrData.hrZoneBounds}
             userMaxHr={settings.maxHeartRate ?? DEFAULT_SETTINGS.maxHeartRate}
             impact={hrImpact}
             activityLabel={type}

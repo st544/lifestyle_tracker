@@ -314,6 +314,9 @@ function hrBackfillPatch(
   if (incoming.hrZoneTimes?.length && !sameZones(incoming.hrZoneTimes, prior.hrZoneTimes)) {
     patch.hrZoneTimes = incoming.hrZoneTimes;
   }
+  if (incoming.hrZoneBounds?.length && !sameZones(incoming.hrZoneBounds, prior.hrZoneBounds)) {
+    patch.hrZoneBounds = incoming.hrZoneBounds;
+  }
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
@@ -380,7 +383,16 @@ function activityToSession(
   const type = mapActivityTypeString(act.type ?? '', act.name);
   if (!type) return null;
 
-  const durationMinutes = Math.max(1, Math.round(movingSec / 60));
+  // SECONDS, not whole minutes. `Math.round(movingSec / 60)` turned a 43:38 run
+  // into a flat 44:00 — and `durationMinutes` has carried fractional minutes for
+  // the h:m:s wheel all along (see `splitDuration`), so the precision was being
+  // thrown away for nothing. Whole seconds keep the value exactly recoverable:
+  // 2618 s → 43.6333… → splitDuration → 43m 38s.
+  //
+  // `durationMinutes` is part of `importSignature`, so on the next sync every
+  // untouched prior import recomputes to a different signature and takes the
+  // refresh path — the rounded durations already stored correct themselves.
+  const durationMinutes = Math.max(1, Math.round(movingSec)) / 60;
   const maxHr = settings.maxHeartRate ?? DEFAULT_SETTINGS.maxHeartRate!;
   // Prefer time-in-HR-zone (captures zone-5 bursts an average-HR estimate
   // misses); fall back to avg/max HR, then to a type default. BJJ gets its own
@@ -416,7 +428,7 @@ function activityToSession(
   if (type === 'Run') {
     subtype = inferRunSubtypeFromStats({
       miles,
-      durationMinutes: movingSec / 60, // unrounded — pace bands stay exact
+      durationMinutes, // exact to the second now, so pace bands stay exact
       elevationGainFeet: has(act.total_elevation_gain) ? act.total_elevation_gain * 3.28084 : undefined,
       sportType: act.type,
       averageHeartRate: act.average_heartrate ?? undefined,
@@ -452,6 +464,15 @@ function activityToSession(
     ? act.icu_hr_zone_times.map((t) => (typeof t === 'number' && t > 0 ? Math.round(t) : 0))
     : undefined;
 
+  // The zone BOUNDARIES intervals.icu used for this athlete, so the HR card can
+  // print real bpm bands instead of guessing them from max HR. Friel's 7-zone
+  // model; `displayHrZones` folds the top three (Z5a/b/c) back into one Z5.
+  const hrZoneBounds = Array.isArray(act.icu_hr_zones)
+    && act.icu_hr_zones.length >= 5
+    && act.icu_hr_zones.every((b) => typeof b === 'number' && b > 0)
+    ? act.icu_hr_zones.map((b) => Math.round(b))
+    : undefined;
+
   const loadScore = calculateLoadScore(
     {
       type, subtype, durationMinutes, intensity, activeCalories,
@@ -475,6 +496,7 @@ function activityToSession(
     avgHr,
     maxHr: maxHrAct,
     hrZoneTimes,
+    hrZoneBounds,
     notes,
     loadScore,
     source: 'intervals.icu',

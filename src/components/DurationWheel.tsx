@@ -70,8 +70,16 @@ export function DurationWheel({ valueMinutes, onChange, maxHours = 12, color = c
       </Pressable>
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
+        <View style={styles.backdrop}>
+          {/*
+            The dismiss target is a SIBLING behind the sheet. It used to wrap
+            the sheet, and on Android that Pressable won the touch responder
+            before the wheels' ScrollViews did — every wheel was frozen: hours,
+            minutes and seconds all unscrollable. Never put a Pressable above a
+            scrollable.
+          */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
+          <View style={styles.sheet}>
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Duration</Text>
               <Pressable onPress={() => setOpen(false)} hitSlop={10}>
@@ -107,12 +115,14 @@ export function DurationWheel({ valueMinutes, onChange, maxHours = 12, color = c
               />
             </View>
 
+            <Text style={styles.hint}>Scroll or tap a number</Text>
+
             <Pressable style={[styles.doneBtn, { backgroundColor: color }]} onPress={commit}>
               <Ionicons name="checkmark" size={18} color="#0B0F14" />
               <Text style={styles.doneText}>Done</Text>
             </Pressable>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
     </>
   );
@@ -153,13 +163,27 @@ function Wheel({
         decelerationRate="fast"
         onMomentumScrollEnd={onSettle}
         onScrollEndDrag={onSettle}
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled
       >
-        {options.map((opt) => (
-          <View key={opt} style={styles.item}>
+        {options.map((opt, i) => (
+          // TAPPABLE as well as scrollable. Scrolling is the primary gesture,
+          // but it is the fragile one — a stray responder-claiming ancestor
+          // silently freezes every wheel, which is exactly how this component
+          // shipped broken. A tap is a second, independent way in.
+          <Pressable
+            key={opt}
+            style={styles.item}
+            onPress={() => {
+              haptics.tick();
+              ref.current?.scrollTo({ y: i * ITEM_H, animated: true });
+              if (opt !== value) onChange(opt);
+            }}
+          >
             <Text style={[styles.itemText, opt === value && { color, fontWeight: '900' }]}>
               {padded ? pad2(opt) : String(opt)}
             </Text>
-          </View>
+          </Pressable>
         ))}
       </ScrollView>
       <Text style={styles.wheelLabel}>{label}</Text>
@@ -178,8 +202,15 @@ const styles = StyleSheet.create({
   displayUnit: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '600' },
   chev: { marginLeft: 'auto' },
 
-  backdrop: { flex: 1, backgroundColor: '#000000AA', justifyContent: 'center', padding: spacing.xl },
+  backdrop: {
+    flex: 1, backgroundColor: '#000000AA', justifyContent: 'center',
+    // NO padding here: the dismiss Pressable is absolutely positioned, and an
+    // absolute child is laid out inside the parent's padding box — padding here
+    // would leave a dead ring around the sheet that ignores taps. The inset
+    // lives on the sheet instead.
+  },
   sheet: {
+    marginHorizontal: spacing.xl,
     backgroundColor: colors.surface, borderRadius: radius.lg,
     borderWidth: 1, borderColor: colors.border, overflow: 'hidden',
   },
@@ -208,6 +239,9 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase', letterSpacing: 0.5,
   },
 
+  hint: {
+    color: colors.textFaint, fontSize: fontSize.xs, textAlign: 'center', marginTop: -4,
+  },
   doneBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     paddingVertical: 14, margin: spacing.md, borderRadius: radius.pill,

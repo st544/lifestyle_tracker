@@ -87,8 +87,11 @@ export function DurationDropdown({
         animationType="fade"
         onRequestClose={() => setOpen(null)}
       >
-        <Pressable style={styles.backdrop} onPress={() => setOpen(null)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
+        <View style={styles.backdrop}>
+          {/* Dismiss target sits BEHIND the sheet — a Pressable ancestor steals
+              the touch responder from the option list's ScrollView on Android. */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setOpen(null)} />
+          <View style={styles.sheet}>
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>
                 {isHours ? 'Hours' : 'Minutes'}
@@ -121,8 +124,8 @@ export function DurationDropdown({
                 );
               })}
             </ScrollView>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
     </View>
   );
@@ -172,9 +175,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#000000AA',
     justifyContent: 'center',
-    padding: spacing.xl,
+    // NO padding here: the dismiss Pressable is absolutely positioned, and an
+    // absolute child is laid out inside the parent's padding box — padding here
+    // would leave a dead ring around the sheet that ignores taps. The inset
+    // lives on the sheet instead.
   },
   sheet: {
+    marginHorizontal: spacing.xl,
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     borderWidth: 1,

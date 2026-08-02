@@ -394,8 +394,10 @@ export default function WeekScreen() {
 
       {/* Edit weekly target — applies to every week */}
       <Modal visible={editTarget} transparent animationType="fade" onRequestClose={() => setEditTarget(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setEditTarget(false)}>
-          <Pressable style={styles.modalCard} onPress={() => {}}>
+        <View style={styles.modalBackdrop}>
+          {/* Dismiss target behind the card, never wrapping it — see InfoModal. */}
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setEditTarget(false)} />
+          <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Weekly load target</Text>
             <Text style={styles.modalSub}>Applies to every week. The load bar fills against this.</Text>
             <TextInput
@@ -416,8 +418,8 @@ export default function WeekScreen() {
                 <Text style={styles.modalSaveText}>Save</Text>
               </Pressable>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
 
       <InfoModal
@@ -568,10 +570,14 @@ const styles = StyleSheet.create({
 
   modalBackdrop: {
     flex: 1, backgroundColor: '#000000AA',
-    alignItems: 'center', justifyContent: 'center', padding: spacing.xl,
+    alignItems: 'center', justifyContent: 'center',
+    // NO padding here: the dismiss Pressable is absolutely positioned, and an
+    // absolute child is laid out inside the parent's padding box — padding here
+    // would leave a dead ring around the sheet that ignores taps. The inset
+    // lives on the sheet instead.
   },
   modalCard: {
-    width: '100%', backgroundColor: colors.surface,
+    width: '88%', backgroundColor: colors.surface,
     borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border,
     padding: spacing.lg, gap: spacing.sm,
   },

@@ -63,6 +63,11 @@ export interface Session {
   avgHr?: number;
   maxHr?: number;
   hrZoneTimes?: number[];
+  // UPPER bpm bound of each HR zone, as intervals.icu defines them for this
+  // athlete (`icu_hr_zones`). Friel's SEVEN-zone model, so the top three are
+  // Z5a/Z5b/Z5c — see `displayHrZones` in load.ts, which collapses them to the
+  // five zones Garmin shows. Absent on manual entries and pre-2026-08 imports.
+  hrZoneBounds?: number[];
   // --- Automatic-import provenance (intervals.icu sync) ---
   // Where this session came from. Absent = created in-app (manual) or a
   // legacy import. Drives the sync's replace-vs-protect logic.

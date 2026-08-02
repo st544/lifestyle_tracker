@@ -76,8 +76,10 @@ export function PlannedSessionModal({
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={() => {}}>
+      <View style={styles.backdrop}>
+        {/* Dismiss target behind the sheet, never wrapping it — see InfoModal. */}
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={styles.sheet}>
           <LinearGradient
             colors={[color + '22', colors.surface]}
             start={{ x: 0, y: 0 }}
@@ -164,8 +166,8 @@ export function PlannedSessionModal({
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
           </LinearGradient>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }

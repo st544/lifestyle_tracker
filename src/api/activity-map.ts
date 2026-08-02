@@ -72,6 +72,7 @@ export function importSignature(s: {
   avgHr?: number;
   maxHr?: number;
   hrZoneTimes?: number[];
+  hrZoneBounds?: number[];
 }): string {
   // NOTE: extending this list intentionally invalidates every stored
   // signature once — the next sync refreshes all UNMODIFIED prior imports,
@@ -82,6 +83,7 @@ export function importSignature(s: {
     s.status, s.startTime ?? '', s.miles ?? '', s.activeCalories ?? '',
     s.elevationGainFeet ?? '', s.hikingDifficulty ?? '', s.notes ?? '',
     s.avgHr ?? '', s.maxHr ?? '', s.hrZoneTimes?.join(',') ?? '',
+    s.hrZoneBounds?.join(',') ?? '',
   ].join('|');
 }
 

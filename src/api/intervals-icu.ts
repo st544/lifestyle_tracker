@@ -58,6 +58,8 @@ export interface IcuActivity {
    * even if its average HR looks moderate).
    */
   icu_hr_zone_times?: number[] | null;
+  /** UPPER bpm bound per zone (Friel 7-zone model), e.g. [145,153,162,171,176,181,190]. */
+  icu_hr_zones?: number[] | null;
 }
 
 /**

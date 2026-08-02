@@ -582,6 +582,57 @@ export function isTypicalHrProfile(impact: HrLoadImpact): boolean {
  * %HRmax model intervals.icu/Garmin report against (Z1 50-60% … Z5 90-100%).
  * Used to tell the user which actual heart rates each zone covers.
  */
+/**
+ * Collapse intervals.icu's SEVEN HR zones into the FIVE everyone recognises.
+ *
+ * intervals.icu reports Friel's 7-zone HR model. Confirmed from this athlete's
+ * own activity payload: `icu_hr_zones = [145,153,162,171,176,181,190]` against
+ * `lthr = 172` — i.e. upper bounds at 84%, 89%, 94%, 99%, 102%, 105%, 110% of
+ * threshold, which is Friel exactly. The top three are **Z5a / Z5b / Z5c**:
+ * three sub-bands of Zone 5, not three extra zones. Displaying them as "Z6" and
+ * "Z7" invented two zones the athlete's watch has never shown them.
+ *
+ * So the display sums indices 4-6 into a single Z5 and reports the real bpm
+ * boundaries when the import carried them. `hrZoneTimes` itself is left ALONE —
+ * the load model's zone-intensity factor is calibrated against the raw 7-bucket
+ * distribution (see the calibration note above), and collapsing it there would
+ * silently rescale every imported Run and BJJ session.
+ *
+ * Falls back to the %HRmax model (Z1 50-60% … Z5 90-100%, what Garmin displays)
+ * when no bounds were stored — manual entries and pre-2026-08 imports.
+ */
+export function displayHrZones(
+  zoneTimesSec: number[] | undefined,
+  bounds: number[] | undefined,
+  maxHeartRate: number,
+): { times: number[]; ranges: { lo: number; hi: number }[]; collapsed: boolean } | undefined {
+  const raw = Array.isArray(zoneTimesSec)
+    ? zoneTimesSec.map((t) => (typeof t === 'number' && t > 0 ? t : 0))
+    : undefined;
+
+  const collapsed = raw != null && raw.length > 5;
+  const times = collapsed
+    ? [...raw.slice(0, 4), raw.slice(4).reduce((a, b) => a + b, 0)]
+    : raw;
+
+  // Real boundaries when we have them: bounds[i] is the UPPER bpm of zone i, so
+  // zone i runs from the previous bound + 1 up to bounds[i]. The bottom of Z1 is
+  // not reported (it is "anything below"), so it is shown from 50% of max.
+  let ranges: { lo: number; hi: number }[];
+  if (Array.isArray(bounds) && bounds.length >= 5 && bounds.every((b) => typeof b === 'number' && b > 0)) {
+    const upper = bounds.length > 5
+      ? [...bounds.slice(0, 4), bounds[bounds.length - 1]]   // Z5a..Z5c share one ceiling
+      : bounds.slice(0, 5);
+    const floor = Math.round((maxHeartRate > 0 ? maxHeartRate : 190) * 0.5);
+    ranges = upper.map((hi, i) => ({ lo: i === 0 ? floor : upper[i - 1] + 1, hi }));
+  } else {
+    ranges = hrZoneRanges(maxHeartRate, 5);
+  }
+
+  if (!times || times.every((t) => t <= 0)) return undefined;
+  return { times, ranges, collapsed };
+}
+
 export function hrZoneRanges(maxHeartRate: number, zoneCount = 5): { lo: number; hi: number }[] {
   const max = maxHeartRate > 0 ? maxHeartRate : 190;
   // Z1 starts at 50% of max; the remaining span splits evenly across zones.
