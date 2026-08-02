@@ -419,3 +419,135 @@ export function competitionRetrospective(
     verdict,
   };
 }
+
+// --- Routine profile -------------------------------------------------------
+
+export interface WeekdayPattern {
+  /** 0 = Sunday … 6 = Saturday. */
+  weekday: number;
+  label: string;
+  /** Fraction of analysed weeks this weekday carried real training load. */
+  trainingRate: number;
+  /** Activity types usually done on this weekday, most frequent first. */
+  typical: { type: string; weeks: number; medianLoad: number }[];
+}
+
+export interface RoutineProfile {
+  weeksAnalysed: number;
+  /** Mean days per week carrying real training load. */
+  trainingDaysPerWeek: number;
+  medianWeeklyLoad: number;
+  byWeekday: WeekdayPattern[];
+}
+
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/**
+ * Derive the athlete's ACTUAL weekly pattern from recent history.
+ *
+ * WHY: the daily-insight prompt previously received raw sessions and nothing
+ * about the shape of the week, so it proposed rest days on days the athlete was
+ * never going to rest, and its advice was routinely ignored. Knowing that
+ * Monday is always BJJ and Thursday is always a lift lets it say "make
+ * Thursday's lift lighter" instead of "take a rest day" — advice that fits
+ * inside the life the athlete actually leads.
+ *
+ * Returns undefined without at least two weeks of load to generalise from.
+ */
+export function deriveRoutine(
+  sessions: Session[],
+  reference: Date = new Date(),
+  weeks = 6,
+): RoutineProfile | undefined {
+  const endMs = parseDateString(toDateString(reference)).getTime();
+  const dayLoads = new Map<string, number>();
+  const dayTypes = new Map<string, Map<string, number>>();
+
+  for (let i = 0; i < weeks * 7; i++) {
+    const d = toDateString(new Date(endMs - i * 86_400_000));
+    const on = sessions.filter((s) => s.date === d && isCompletedSession(s));
+    dayLoads.set(d, on.reduce((a, s) => a + (s.loadScore ?? 0), 0));
+    const types = new Map<string, number>();
+    for (const s of on) types.set(s.type, (types.get(s.type) ?? 0) + (s.loadScore ?? 0));
+    dayTypes.set(d, types);
+  }
+
+  const allLoads = [...dayLoads.values()];
+  const activeMean = (() => {
+    const a = allLoads.filter((v) => v > 0);
+    return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  })();
+  if (activeMean <= 0) return undefined;
+  const threshold = activeMean * ACTIVE_RECOVERY_FRACTION;
+
+  const trainingDays = allLoads.filter((v) => v > threshold).length;
+  const weeksAnalysed = weeks;
+
+  const median = (xs: number[]) => {
+    if (!xs.length) return 0;
+    const s = [...xs].sort((a, b) => a - b);
+    const m = s.length >> 1;
+    return Math.round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2);
+  };
+
+  // Weekly totals, for the median week.
+  const weekTotals: number[] = [];
+  for (let w = 0; w < weeks; w++) {
+    let t = 0;
+    for (let i = w * 7; i < (w + 1) * 7; i++) {
+      t += dayLoads.get(toDateString(new Date(endMs - i * 86_400_000))) ?? 0;
+    }
+    weekTotals.push(t);
+  }
+
+  const byWeekday: WeekdayPattern[] = [];
+  for (let wd = 0; wd < 7; wd++) {
+    let trained = 0;
+    let seen = 0;
+    const typeWeeks = new Map<string, number>();
+    const typeLoads = new Map<string, number[]>();
+    for (const [d, load] of dayLoads) {
+      if (parseDateString(d).getDay() !== wd) continue;
+      seen += 1;
+      if (load > threshold) trained += 1;
+      for (const [t, l] of dayTypes.get(d) ?? []) {
+        typeWeeks.set(t, (typeWeeks.get(t) ?? 0) + 1);
+        typeLoads.set(t, [...(typeLoads.get(t) ?? []), l]);
+      }
+    }
+    byWeekday.push({
+      weekday: wd,
+      label: WEEKDAY_LABELS[wd],
+      trainingRate: seen ? Math.round((trained / seen) * 100) / 100 : 0,
+      typical: [...typeWeeks.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([type, w]) => ({ type, weeks: w, medianLoad: median(typeLoads.get(type) ?? []) })),
+    });
+  }
+
+  return {
+    weeksAnalysed,
+    trainingDaysPerWeek: Math.round((trainingDays / weeksAnalysed) * 10) / 10,
+    medianWeeklyLoad: median(weekTotals),
+    byWeekday,
+  };
+}
+
+/** One-line-per-weekday summary of the routine, for the insight prompt. */
+export function describeRoutine(profile: RoutineProfile): string {
+  const lines = profile.byWeekday.map((d) => {
+    if (!d.typical.length) return `${d.label}: usually nothing`;
+    const parts = d.typical
+      .filter((t) => t.weeks >= Math.max(2, profile.weeksAnalysed * 0.4))
+      .map((t) => `${t.type} (~${t.medianLoad} pts)`);
+    const body = parts.length ? parts.join(' + ') : 'varies';
+    return `${d.label}: ${body} — trains ${Math.round(d.trainingRate * 100)}% of weeks`;
+  });
+  return [
+    `Trains ${profile.trainingDaysPerWeek} days/week on average over the last ${profile.weeksAnalysed} weeks.`,
+    `Median weekly load ${profile.medianWeeklyLoad} points.`,
+    'Typical week:',
+    ...lines.map((l) => `  ${l}`),
+  ].join('\n');
+}

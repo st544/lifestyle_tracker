@@ -5,6 +5,11 @@ import {
 import { lastNDays, parseDateString, toDateString, weekRange, isInRange } from '../dates';
 import { calculateWeeklyLoad } from '../load';
 import { calculateWellness } from '../wellness';
+import { calculateReadiness } from '../readiness';
+import { calculateLoadForm } from '../load-form';
+import { calculateFitnessSeries, currentFitness } from '../fitness';
+import { calculateMonotony, deriveRoutine, describeRoutine } from '../training-plan';
+import { sleepDebt } from '../health';
 import { getSettings, getSessions, getDailyLogs, upsertDailyInsight, getDailyInsight } from '../storage';
 import { callAnthropic, INSIGHT_MODEL, MissingApiKeyError } from './anthropic';
 
@@ -23,12 +28,27 @@ You are given the past 14 days of:
 
 Your job: produce ONE specific, actionable recommendation for TOMORROW.
 
+CRITICAL — WORK WITHIN THE ROUTINE:
+You are given the athlete's ACTUAL weekly pattern, derived from their real history.
+They train ~6 days a week by choice and will not adopt a schedule you invent.
+
+- Default to MODIFYING tomorrow's usual session, not replacing it. "Keep tomorrow's
+  BJJ to drilling, skip the hard rounds" is useful; "take a rest day" on a day they
+  always train will simply be ignored.
+- Only recommend a full rest day when the recovery signals genuinely justify
+  overriding their schedule — and then say exactly which readings drove it.
+- Intensity is the lever, not attendance. Suggest fewer hard rounds, a lighter lift,
+  an easy-pace run — they will act on those.
+- Note the DIRECTION of recovery markers, not just the level. A declining multi-day
+  HRV slope matters even when today's value looks normal.
+
 Guidelines:
-- Be specific. "Do a 30-minute zone 2 run" beats "exercise more". "Take a full rest day" beats "rest".
-- Consider load balance, recovery markers (HRV trend vs baseline, sleep debt), and patterns you see.
-- If HRV is well below baseline OR sleep is poor 2+ nights running OR weekly load is >100% of target → bias toward recovery or rest.
-- If weekly load is light AND wellness is good → suggest a quality session.
-- If a streak pattern is obvious (e.g. always BJJ on Tuesdays, or three hard days in a row) — call it out and act on it.
+- Be specific. "Do a 30-minute zone 2 run" beats "exercise more".
+- Negative Form is normal and desirable outside competition — do not treat -10 to -30
+  as a problem on its own. Combine it with recovery markers before advising a back-off.
+- If HRV is declining across several days OR sleep is poor 2+ nights running OR
+  consecutive training days are high → bias toward reducing intensity.
+- If load is light AND recovery is good → suggest a quality session.
 - Keep the recommendation under 100 characters. Keep reasoning under 200 characters.
 - The "focus" classifies the recommendation:
     "recovery"    — light/active recovery (mobility, walk, sauna)
