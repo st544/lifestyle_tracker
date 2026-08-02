@@ -215,7 +215,7 @@ export function HealthSnapshotCard({ date, log, dailyLogs, sessions, sleepNeedHo
           <Text style={infoStyles.body}>
             {battery.measured
               ? 'Garmin’s own measured Body Battery for this morning, drained through the day by your waking hours and completed training.'
-              : 'Modeled — not measured. You start the day charged by last night’s sleep (60%) and recovery (40%, HRV vs your own 60-day normal), then drain ~2 points per waking hour plus your completed training load (≈1 point per 25 load). Calibrated against real Garmin Body Battery readings, which it tracks closely (r = 0.96) but cannot replace — there is no continuous heart-rate stream behind it.'}
+              : 'Modeled — not measured. You start the day charged by last night’s sleep (60%) and recovery (40%, HRV vs your own 42-day normal), then drain 3 points per waking hour plus your completed training load (≈1 point per 25 load). Both rates are fitted to three weeks of Garmin’s own daily high-to-low trajectories. It cannot replace Garmin — there is no continuous heart-rate stream behind it — but it does count training Garmin misses, which is most of your lifting and any session on a separate strap.'}
           </Text>
           <Text style={infoStyles.body}>
             {'\n'}Tap the card to open the day's arc — overnight charge, where you woke, what

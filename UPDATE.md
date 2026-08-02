@@ -302,6 +302,19 @@ separately as training drain. Raising the app's awake rate to 4.1 would double-c
 Re-derive both constants **together** against the High → Low trajectories, and validate
 that a rest day and a hard training day land in visibly different places.
 
+**As built (2026-08-02, later than the rest of §4 — the first pass fixed the charge and
+skipped this).** Grid-searched both constants against the 20 High → Low trajectories.
+`BASE_DRAIN_PER_H` **2.0 → 3.0**: MAE 18.1 → 10.1, bias −16.6 → −0.6, training days
++1.7. `LOAD_DRAIN_DIVISOR` **stays 25** — the unconstrained fit wants 59 because Garmin
+barely separates a hard session from a rest day, and taking it would price a 900-pt BJJ
+session at 15 points instead of 36, i.e. exactly the advantage §4e says to protect. The
+warning above was right: the zero-load days imply 3.85 pts/h, but that plus the training
+term over-drains training days by +16 and floors 15 of 20 days at six distinct values —
+the plateau failure. 3.0 is the documented compromise; the residual −13.7 on rest days is
+accepted. Validated: 7/28 (light) ends at 27, 7/29 (hard) at 0; the model floors on 6 of
+20 days against Garmin's own 17 of 20; and `overnightCharge` bias against the sleep
+column fell from −14.7 to 0.1 as a side effect.
+
 ### 4e. This is where the app can beat Garmin
 
 Garmin read 31 at 15:20 having completely missed 90 minutes of hard sparring. The app

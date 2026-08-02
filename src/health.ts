@@ -77,8 +77,48 @@ export interface BodyBattery {
   measured: boolean;
 }
 
-const BASE_DRAIN_PER_H = 2.0;   // awake baseline drain
-const LOAD_DRAIN_DIVISOR = 25;  // loadScore → battery points (700-pt run ≈ 28)
+/**
+ * Awake baseline drain, points per hour. Raised 2.0 → 3.0 on 2026-08-02.
+ *
+ * Fitted jointly with LOAD_DRAIN_DIVISOR against Garmin's own daily
+ * High → Low trajectories (20 days, 2026-07-13..08-01), which is the ground
+ * truth the earlier calibration pass never used. At 2.0 the modelled day
+ * drained 56 points against Garmin's 72 — a **−16.6 bias**, and −29.7 on days
+ * with no recorded training at all.
+ *
+ * WHY NOT 3.9, which is what the evidence taken alone says. On the three days
+ * with zero recorded training Garmin still drained 68/69/48 ≈ 3.85 pts/h, so a
+ * pure baseline fit lands there. But Garmin's rest-day drain includes ambient
+ * activity and stress that this model has no separate term for, while its
+ * TRAINING-day drain barely rises above it (~75-86 total). Setting 3.9 here
+ * plus the existing training term over-drains training days by +16 and floors
+ * the day's end value on 15 of 20 days — six distinct values across three
+ * weeks, i.e. the same "metric that cannot vary" failure this whole
+ * recalibration exists to remove.
+ *
+ * 3.0 halves the overall error (MAE 18.1 → 10.1, bias −16.6 → −0.6), leaves
+ * training days essentially unbiased (+1.7), and still floors less often than
+ * Garmin does (6 of 20 versus its own low ≤ 9 on 17 of 20). The residual
+ * −13.7 on rest days is accepted knowingly: closing it would cost the training
+ * sensitivity that makes this number better than Garmin's on the days Garmin
+ * misses a session (see the note on LOAD_DRAIN_DIVISOR).
+ */
+const BASE_DRAIN_PER_H = 3.0;
+
+/**
+ * loadScore → battery points (a 900-pt BJJ session ≈ 36). DELIBERATELY
+ * UNCHANGED by the 2026-08-02 refit.
+ *
+ * An unconstrained joint fit against Garmin wants 59 here, because Garmin's
+ * body battery hardly distinguishes a hard session from a rest day. Adopting
+ * that would make a hard BJJ session cost 15 points instead of 36 — throwing
+ * away the app's actual advantage. On 2026-08-01 Garmin read 31 at 15:20
+ * having entirely missed 90 minutes of sparring recorded on a separate strap;
+ * the app read single digits having counted it, and the athlete's own report
+ * ("I feel pretty drained right now") sided with the app. Calibrate the SHAPE
+ * against Garmin; never treat Garmin as truth on a day it did not see.
+ */
+const LOAD_DRAIN_DIVISOR = 25;
 const ASSUMED_WAKE_HOUR = 6.5;  // 06:30 — no wake-time data source
 const MAX_AWAKE_H = 18;
 
