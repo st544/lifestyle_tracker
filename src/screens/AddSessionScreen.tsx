@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Pressable, TextInput, Alert, Platform,
 } from 'react-native';
@@ -74,7 +74,7 @@ export default function AddSessionScreen() {
   const [showLoadInfo, setShowLoadInfo] = useState(false);
   const [showTime, setShowTime] = useState(false);
 
-  const [editingId, setEditingId] = useState<string | undefined>(params.sessionId);
+  const [editingId] = useState<string | undefined>(params.sessionId);
   // Read-only HR data carried by imported sessions (intervals.icu) — shown in
   // the HR summary card; preserved through edits (updateSession merges).
   const [hrData, setHrData] = useState<{ avgHr?: number; maxHr?: number; hrZoneTimes?: number[] } | null>(null);
@@ -223,7 +223,6 @@ export default function AddSessionScreen() {
   const pace = type === 'Run' && milesNum && milesNum > 0
     ? duration / milesNum
     : undefined;
-  const hikingNeedsCaloriesEstimate = isHiking && caloriesNum === undefined;
 
   const onSave = async () => {
     const payload = {

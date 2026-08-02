@@ -13,7 +13,7 @@ import { calculateWellness, wellnessBand } from '../wellness';
 import { rollingHrvBaseline } from '../hrv';
 import { toDateString } from '../dates';
 import { generateWellnessInsight, InsightTone } from '../wellness-insight';
-import { Section, Card } from '../components/Section';
+import { Section } from '../components/Section';
 import { BarChart } from '../components/BarChart';
 import { LineChart, LineSeries } from '../components/LineChart';
 import { WellnessRing } from '../components/WellnessRing';

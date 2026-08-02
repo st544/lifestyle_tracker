@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Animated, {
   useSharedValue, useAnimatedStyle, withTiming, withSequence, Easing,
-  interpolateColor,
 } from 'react-native-reanimated';
 import { colors, radius, fontSize, spacing } from '../theme';
 import { getLoadZone } from '../load';

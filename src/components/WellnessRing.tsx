@@ -4,7 +4,7 @@ import Svg, { Circle } from 'react-native-svg';
 import Animated, {
   useSharedValue, useAnimatedProps, withTiming, Easing,
 } from 'react-native-reanimated';
-import { colors, fontSize } from '../theme';
+import { colors } from '../theme';
 import { wellnessBand } from '../wellness';
 import { AnimatedNumber } from './AnimatedNumber';
 

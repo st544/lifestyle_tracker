@@ -11,7 +11,7 @@ import { DailyLog, Session, Settings, DEFAULT_SETTINGS } from '../types';
 import { getDailyLogs, getSessions, getSettings } from '../storage';
 import { calculateReadiness, readinessBand, TrendDirection } from '../readiness';
 import { toDateString, parseDateString } from '../dates';
-import { Section, Card } from '../components/Section';
+import { Section } from '../components/Section';
 import { LineChart, LineSeries } from '../components/LineChart';
 import { WellnessRing } from '../components/WellnessRing';
 import { RootStackParamList } from '../navigation';

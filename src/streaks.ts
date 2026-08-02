@@ -1,5 +1,5 @@
 import { Session, SessionType } from './types';
-import { weekRange, toDateString } from './dates';
+import { weekRange } from './dates';
 import { subWeeks } from 'date-fns';
 
 /**

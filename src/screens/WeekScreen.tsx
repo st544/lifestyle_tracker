@@ -54,7 +54,6 @@ export default function WeekScreen() {
   );
 
   const isCurrentWeek = displayedWeek.startStr === currentWeek.startStr;
-  const isFutureWeek = displayedWeek.startStr > currentWeek.startStr;
 
   // "0 weeks ago" = this week, negative = future, positive = past.
   // Computed off the start-of-week dates so it's always an integer.

@@ -564,7 +564,10 @@ npx expo start -c           # -c clears Metro cache (always do this after babel 
 npx tsc --noEmit                      # root (mobile only; web/ + worker/ excluded)
 cd web && npx tsc --noEmit            # web has its own tsconfig
 node scripts/check-pure-core.mjs      # 17 pure modules must stay RN/expo-free
-npx tsx scripts/merge.test.ts         # LWW + resurrection-guard reconciliation
+# NOTE `npx tsx` is NOT installed at either root and `npx` hangs trying to fetch it.
+# esbuild lives in web/node_modules — bundle, then run:
+#   web/node_modules/.bin/esbuild scripts/merge.test.ts --bundle --platform=node #     --format=cjs --outfile=out.cjs && node out.cjs
+#                                       # LWW + resurrection-guard reconciliation
 npx expo export --platform android    # catches bundler/Metro breakage
 ```
 

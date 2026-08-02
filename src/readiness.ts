@@ -86,7 +86,6 @@ export interface ReadinessBreakdown {
 
 export type TrendDirection = 'up' | 'down' | 'flat' | 'unknown';
 
-const SLEEP_IDEAL = 8;
 
 /**
  * HRV-trend component: compares last-night HRV to the 14-day baseline AND

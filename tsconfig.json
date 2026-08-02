@@ -2,6 +2,13 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    // Dead imports are how half-built features hide. `insights.ts` imported
+    // deriveRoutine/calculateMonotony/sleepDebt and called none of them while
+    // its prompt told the model to reason about exactly those numbers; tsc was
+    // silent because the imports type-checked fine. This makes that a build
+    // error. Unused FUNCTION PARAMETERS stay legal — signatures often have to
+    // match an interface.
+    "noUnusedLocals": true,
     "jsx": "react-native",
     "baseUrl": ".",
     "paths": {

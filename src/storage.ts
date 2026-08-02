@@ -6,7 +6,7 @@ import {
 } from './types';
 import { calculateLoadScore, calculateWeeklyLoad, WeeklyLoad } from './load';
 import { MAX_WEEKLY_TEMPLATES } from './weekly-template';
-import { weekRange, isInRange, toDateString } from './dates';
+import { weekRange, isInRange } from './dates';
 
 const KEYS = {
   sessions: 'training_sessions',

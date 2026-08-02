@@ -8,7 +8,7 @@ import {
   Session, SessionType, Settings, DEFAULT_SETTINGS, DailyLog,
 } from '../types';
 import { getSessions, getSettings, getDailyLogs } from '../storage';
-import { calculateWeeklyLoad, isRecoveryType, isCompletedSession } from '../load';
+import { isRecoveryType, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
 import { calculateMonotony } from '../training-plan';
 import { calculateFitnessSeries, currentFitness, formZone } from '../fitness';

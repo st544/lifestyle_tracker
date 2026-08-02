@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import Animated, {
   useSharedValue, useAnimatedStyle, useAnimatedScrollHandler,
-  withTiming, interpolate, Extrapolation,
+  withTiming,
 } from 'react-native-reanimated';
 
 import { colors, spacing, fontSize, radius, zelda } from '../theme';

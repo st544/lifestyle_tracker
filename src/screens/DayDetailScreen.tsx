@@ -4,7 +4,7 @@ import { useFocusEffect, useNavigation, useRoute, RouteProp } from '@react-navig
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 
-import { colors, spacing, fontSize, radius, typeColors, zelda } from '../theme';
+import { colors, spacing, fontSize, radius } from '../theme';
 import { Session, SessionType, DailyLog, Settings, DEFAULT_SETTINGS } from '../types';
 import {
   getSessionsForDate, updateSession, deleteSession,
