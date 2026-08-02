@@ -130,15 +130,68 @@ Weekly load (target ${settings.defaultWeeklyTargetLoad}):
 
   const tomorrow = toDateString(addDays(parseDateString(today), 1));
 
+  // THE ROUTINE. Without it the model proposes rest days on nights this athlete
+  // has trained every week for six weeks — which is exactly why the advice read
+  // as generic. `deriveRoutine` reports what they ACTUALLY do, per weekday.
+  const routine = deriveRoutine(sessions, parseDateString(today));
+  const routineBlock = routine
+    ? `Actual weekly routine (derived from the last ${routine.weeksAnalysed} weeks):\n${describeRoutine(routine)}`
+    : 'Actual weekly routine: not enough history yet — do not assume one.';
+
+  // THE STATE. The system prompt tells the model to weigh Form, the multi-day
+  // HRV slope, monotony and consecutive training days. Every one of those has
+  // to actually appear here, or it is being asked to invent them.
+  const readiness = calculateReadiness(
+    today, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn,
+    settings.sleepNeedHours,
+  );
+  const loadForm = calculateLoadForm(sessions, dailyLogs, parseDateString(today));
+  const fitness = currentFitness(calculateFitnessSeries(sessions, { through: parseDateString(today) }));
+  const mono = calculateMonotony(sessions, parseDateString(today));
+  const debt = sleepDebt(dailyLogs, today, settings.sleepNeedHours);
+  const sign = (v: number) => (v >= 0 ? `+${v}` : String(v));
+
+  const stateLines = [
+    `Readiness ${readiness.score}/100 — recovery ${fmtComp(readiness.hrv)} · sleep ${fmtComp(readiness.sleep)}`
+      + ` · fatigue ${fmtComp(readiness.load)} · rhythm ${fmtComp(readiness.rhythm)}`,
+    readiness.recoveryZ != null
+      ? `  ${readiness.recoverySource === 'restingHr' ? 'Resting HR' : 'HRV'} z = ${sign(readiness.recoveryZ)}`
+        + (readiness.hrvSlope != null ? `, 5-day ln(HRV) slope ${sign(readiness.hrvSlope)} SD/day` : '')
+      : null,
+    readiness.consecutiveTrainingDays != null
+      ? `  ${readiness.consecutiveTrainingDays} consecutive training days`
+      : null,
+    debt.nightsLogged > 0 ? `  Sleep debt ${debt.hours}h over ${debt.nightsLogged} logged nights` : null,
+    fitness
+      ? `Fitness ${fitness.fitness} · Fatigue ${fitness.fatigue} · Form ${sign(fitness.form)} (${fitness.zone.label})`
+      : null,
+    `EWMA ACWR ${loadForm.adjustedRatio.toFixed(2)} (${loadForm.bandLabel}); the week your body`
+      + ` is adapted to is ${Math.round(loadForm.optimalWeekLow)}-${Math.round(loadForm.optimalWeekHigh)} points`,
+    mono
+      ? `Training balance: ${mono.band.label} (index ${mono.monotonyIndex} vs 1.0 for a flat week,`
+        + ` ${mono.trainingDays} training days, ${mono.restDays} rest + ${mono.activeRecoveryDays} active recovery)`
+      : null,
+  ].filter((l): l is string => l != null);
+
   return `Past 14 days (oldest first):
 ${dayLines.join('\n')}
 
 ${weeklySummary}
 
+${routineBlock}
+
+Current state:
+${stateLines.join('\n')}
+
 Tomorrow: ${tomorrow} (${format(parseDateString(tomorrow), 'EEEE')})
 Today: ${today} (${format(parseDateString(today), 'EEEE')})
 
-Return ONE specific recommendation for tomorrow.`;
+Return ONE specific recommendation for tomorrow that FITS the routine above.`;
+}
+
+/** Component scores are null whenever the input behind them is missing. */
+function fmtComp(v: number | null | undefined): string {
+  return v == null ? 'n/a' : String(Math.round(v));
 }
 
 export interface GenerateInsightOptions {

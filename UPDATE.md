@@ -534,6 +534,21 @@ and let the user switch** before applying, so the default being wrong is never c
 
 ---
 
+**As built — and it was HALF built until an audit caught it.** The commit that closed §6
+rewrote the system prompt to reason about Form, the HRV slope, monotony and consecutive
+training days, and imported `deriveRoutine`/`describeRoutine`/`calculateMonotony`/
+`calculateFitnessSeries`/`sleepDebt` into `insights.ts` — **but never called any of them**.
+The imports sat dead while the prompt instructed the model to weigh numbers that were
+nowhere in its context, which is worse than omitting the instruction: it invites
+invention. `buildContext` now emits a routine block (`describeRoutine`, per weekday, from
+the real six-week history) and a state block (readiness with all four components, the
+recovery z and 5-day ln(HRV) slope, consecutive training days, sleep debt, Fitness/
+Fatigue/Form, EWMA ACWR with the adapted weekly band, and the monotony band with its
+training/rest/active-recovery day counts). Verified by capturing the actual request body
+with `fetch` stubbed — no network call — and reading the prompt the model would receive.
+
+---
+
 ## 7. Systems-level observations
 
 No code. Worth recording because it is the most transferable lesson here.
