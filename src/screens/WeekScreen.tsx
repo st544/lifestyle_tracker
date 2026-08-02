@@ -13,11 +13,12 @@ import {
 import { toast } from '../toast';
 import { calculateWeeklyLoad, getLoadZone, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
-import { weekRange, isInRange } from '../dates';
+import { weekRange, isInRange, parseDateString, toDateString } from '../dates';
 import { Section, Card } from '../components/Section';
 import { LoadBar } from '../components/LoadBar';
 import { SessionCard } from '../components/SessionCard';
 import { AcwrCard } from '../components/AcwrCard';
+import { BarChart, BarPoint } from '../components/BarChart';
 import { InfoModal, InfoSection, infoStyles } from '../components/InfoModal';
 import * as haptics from '../haptics';
 import { RootStackParamList } from '../navigation';
@@ -139,6 +140,20 @@ export default function WeekScreen() {
     () => calculateLoadForm(sessions, dailyLogs, displayedWeek.end),
     [sessions, dailyLogs, displayedWeek.end],
   );
+  // Per-day load. The week list alone can't show day-to-day variation, which
+  // is the same information gap that makes training balance feel arbitrary —
+  // monotony is computed from exactly this series.
+  const dailyLoad = useMemo<BarPoint[]>(() => {
+    const start = parseDateString(displayedWeek.startStr);
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = toDateString(addDays(start, i));
+      const value = weekSessions
+        .filter((s) => s.date === d && isCompletedSession(s))
+        .reduce((a, s) => a + (s.loadScore ?? 0), 0);
+      return { label: format(parseDateString(d), 'EEEEE'), value: Math.round(value) };
+    });
+  }, [weekSessions, displayedWeek.startStr]);
+
   const completed = weekSessions.filter(isCompletedSession);
   const planned = weekSessions.filter((s) => s.status === 'Planned');
 
@@ -318,6 +333,15 @@ export default function WeekScreen() {
           )}
         </View>
       </Card>
+
+      <BarChart
+        title="Load by day"
+        subtitle="Completed load per day · dashed line is this week's daily mean"
+        data={dailyLoad}
+        color={zelda.rupeeGreen}
+        height={130}
+        target={Math.round(weekly.completedLoad / 7)}
+      />
 
       <Section title="Counts by type" style={{ marginTop: spacing.lg }}>
         <Card>

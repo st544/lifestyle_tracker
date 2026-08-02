@@ -1,6 +1,6 @@
 # UPDATE — Readiness redesign, training-balance rebase, chart targets, routine-aware insight
 
-**Status: IMPLEMENTED** — every section below is built and committed. The one item still open is the per-day load bars on WeekScreen noted under the table.
+**Status: IMPLEMENTED** — every section below is built and committed.
 
 | § | Item | Status |
 |---|---|---|
@@ -16,7 +16,7 @@
 | 6d | Today header density | ✅ done (`12817d7`) |
 | 6e | Weekly planning templates | ✅ done |
 
-§5's per-day load bars on WeekScreen were NOT done — only the session dates. Worth folding into §6b or §6e.
+§5's per-day load bars on WeekScreen are now done too — a "Load by day" `BarChart` above Counts by type, with the week's daily mean as the target line.
 
 **Original status: SPEC — not yet implemented.** Written 2026-08-02 from the 2026-08-01 export
 (139 sessions, 380 daily logs) plus three weeks of Garmin HRV/sleep CSVs. Every number
