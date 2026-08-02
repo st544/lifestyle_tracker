@@ -266,6 +266,107 @@ export function bodyBatteryHistory(
   return out;
 }
 
+/**
+ * Resting energy expenditure over a full 24 h, in kcal.
+ *
+ * NOT importable. intervals.icu's wellness record carries `kcalConsumed`
+ * (intake, and null on every day of this athlete's history) and nothing for
+ * resting or active burn — Garmin computes those but does not publish them
+ * through this API. Checked against the full wellness dump: the only
+ * calorie-ish keys are `kcalConsumed`, `restingHR`, `tempRestingHR`.
+ *
+ * So it is a settable constant, defaulting to the athlete's own figure from
+ * Garmin Connect. Override per user via `Settings.restingCaloriesPerDay`.
+ */
+export const DEFAULT_RESTING_KCAL_PER_DAY = 1684;
+
+/**
+ * Net kcal per step for everyday walking, ABOVE the resting rate that is
+ * already counted in `restingKcal` for the same minutes.
+ *
+ * Gross walking cost is ~0.04-0.05 kcal/step at 70 kg; roughly a quarter of
+ * that is the resting burn you would have had anyway, so the net premium is
+ * ~0.03. Scaled by body weight. Deliberately conservative: this is the term
+ * most likely to double-count, and an over-read here inflates the whole day.
+ */
+const NET_KCAL_PER_STEP_AT_70KG = 0.03;
+const NEAT_REFERENCE_WEIGHT_KG = 70;
+/** Steps per mile, for discounting the steps already inside a recorded run/hike. */
+const STEPS_PER_MILE = 2000;
+
+export interface DailyEnergy {
+  /** Resting burn for the portion of the day that has elapsed. */
+  restingKcal: number;
+  /** Active calories from completed sessions. */
+  activityKcal: number;
+  /** Everyday movement (steps) NOT already inside a recorded session. */
+  neatKcal: number;
+  totalKcal: number;
+  /** Steps credited to NEAT after discounting recorded activity. */
+  neatSteps: number;
+  /** Fraction of the day elapsed — 1 for any past date. */
+  elapsedFraction: number;
+}
+
+/**
+ * Total energy burned on a day: resting + recorded activity + everyday steps.
+ *
+ * The Health Snapshot's "Burned" showed ONLY session calories, so a rest day
+ * read as burning nothing at all. Resting burn dwarfs training for most people
+ * — at 1684/day it is ~4× a typical BJJ class — and leaving it out made the
+ * nutrition net meaningless.
+ *
+ * Today is PRO-RATED by elapsed time: at 09:00 you have not yet burned a full
+ * day's resting calories, and showing as if you had would flatter every
+ * mid-morning check. Past days count in full.
+ *
+ * Steps inside a recorded run or hike are discounted (via miles × 2000) so
+ * those calories are not counted twice — once in `activeCalories` and again as
+ * NEAT.
+ */
+export function dailyEnergyBurn(
+  logs: DailyLog[],
+  sessions: Session[],
+  date: string,
+  opts: { restingKcalPerDay?: number; bodyWeightKg?: number } = {},
+  now: Date = new Date(),
+): DailyEnergy {
+  const restingPerDay = opts.restingKcalPerDay && opts.restingKcalPerDay > 0
+    ? opts.restingKcalPerDay
+    : DEFAULT_RESTING_KCAL_PER_DAY;
+
+  const isToday = date === toDateString(now);
+  const elapsedFraction = isToday
+    ? clamp((now.getHours() * 60 + now.getMinutes()) / (24 * 60), 0, 1)
+    : 1;
+
+  const done = sessions.filter((s) => s.date === date && isCompletedSession(s));
+  const activityKcal = Math.round(done.reduce((a, s) => a + (s.activeCalories ?? 0), 0));
+
+  const steps = logs.find((l) => l.date === date)?.steps ?? 0;
+  const activitySteps = done.reduce((a, s) => {
+    if (typeof s.steps === 'number' && s.steps > 0) return a + s.steps;
+    if ((s.type === 'Run' || s.type === 'Hiking') && typeof s.miles === 'number') {
+      return a + s.miles * STEPS_PER_MILE;
+    }
+    return a;
+  }, 0);
+  const neatSteps = Math.max(0, Math.round(steps - activitySteps));
+  const weightScale = (opts.bodyWeightKg && opts.bodyWeightKg > 0 ? opts.bodyWeightKg : NEAT_REFERENCE_WEIGHT_KG)
+    / NEAT_REFERENCE_WEIGHT_KG;
+  const neatKcal = Math.round(neatSteps * NET_KCAL_PER_STEP_AT_70KG * weightScale);
+
+  const restingKcal = Math.round(restingPerDay * elapsedFraction);
+  return {
+    restingKcal,
+    activityKcal,
+    neatKcal,
+    neatSteps,
+    totalKcal: restingKcal + activityKcal + neatKcal,
+    elapsedFraction,
+  };
+}
+
 /** Band color for a battery value — matches the app's neon language. */
 export function batteryBand(value: number): { label: string; color: string } {
   if (value >= 70) return { label: 'Charged', color: '#39FF6A' };

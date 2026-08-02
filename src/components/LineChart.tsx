@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, LayoutChangeEvent, Pressable } from 'react-native';
-import Svg, { Polyline, Circle, Line, Text as SvgText, G, Rect } from 'react-native-svg';
+import Svg, {
+  Polyline, Polygon, Circle, Line, Text as SvgText, G, Rect, Defs, LinearGradient, Stop,
+} from 'react-native-svg';
 import { colors, fontSize, radius, spacing } from '../theme';
 
 export interface LinePoint {
@@ -17,6 +19,18 @@ export interface LineSeries {
   yAxis?: 'left' | 'right';
   /** Format the value for the tooltip + axis label. */
   format?: (v: number) => string;
+  /**
+   * Optional second line in the tooltip, e.g. the Friel zone a Form value sits
+   * in. A number alone ("−14") does not say whether that is good.
+   */
+  describe?: (v: number) => { label: string; color: string } | undefined;
+  /** Fill the band between the line and the baseline. For single-series charts. */
+  area?: boolean;
+  /**
+   * Draw each point as a ring with a translucent centre rather than a solid
+   * dot, so individual weeks are readable without the line turning into beads.
+   */
+  hollowDots?: boolean;
 }
 
 interface Props {
@@ -143,15 +157,17 @@ export function LineChart({
       const d = s.data[activeIdx];
       const fmt = s.format ?? ((v: number) => String(Math.round(v)));
       const valStr = d?.value == null ? '—' : fmt(d.value);
-      return { name: s.name, color: s.color, valStr };
+      const note = d?.value != null ? s.describe?.(d.value) : undefined;
+      return { name: s.name, color: s.color, valStr, note };
     });
     const dateLabel = labels[activeIdx] ?? '';
     // Tooltip box dimensions
     const lineH = 16;
     const headerH = 18;
     const padding = 8;
-    const tooltipW = 132;
-    const tooltipH = headerH + lines.length * lineH + padding;
+    const noteLines = lines.filter((l) => l.note).length;
+    const tooltipW = 150;
+    const tooltipH = headerH + (lines.length + noteLines) * lineH + padding;
     // Position: prefer right of guide, flip to left if it would overflow
     let tx = x + 8;
     if (tx + tooltipW > w - 4) tx = x - tooltipW - 8;
@@ -186,6 +202,14 @@ export function LineChart({
       {w > 0 && (
         <Pressable onPress={handlePress}>
           <Svg width={w} height={height}>
+            <Defs>
+              {series.filter((s) => s.area).map((s) => (
+                <LinearGradient key={s.name} id={`area-${slug(s.name)}`} x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={s.color} stopOpacity="0.28" />
+                  <Stop offset="1" stopColor={s.color} stopOpacity="0.02" />
+                </LinearGradient>
+              ))}
+            </Defs>
             {/* Reference bands (left axis), behind the grid and the lines */}
             {bandsLeft?.map((b) => {
               const y1 = yAt(Math.max(b.from, b.to), 'left');
@@ -253,8 +277,24 @@ export function LineChart({
             {/* Series lines */}
             {series.map((s) => {
               const runs = seriesRuns(s);
+              const baseY = yAt(Math.max(0, leftFloor), s.yAxis ?? 'left');
               return (
                 <G key={s.name}>
+                  {/* Area fill under the curve, drawn first so the line sits on top */}
+                  {s.area && runs.map((run, ri) => (
+                    run.length < 2 ? null : (
+                      <Polygon
+                        key={`${s.name}-area-${ri}`}
+                        points={[
+                          `${run[0].x},${baseY}`,
+                          ...run.map((p) => `${p.x},${p.y}`),
+                          `${run[run.length - 1].x},${baseY}`,
+                        ].join(' ')}
+                        fill={`url(#area-${slug(s.name)})`}
+                        stroke="none"
+                      />
+                    )
+                  ))}
                   {runs.map((run, ri) => (
                     <Polyline
                       key={`${s.name}-${ri}`}
@@ -269,11 +309,20 @@ export function LineChart({
                   {/* Dots at each point */}
                   {s.data.map((d, i) => {
                     if (d.value == null) return null;
-                    return (
+                    const active = activeIdx === i;
+                    return s.hollowDots ? (
                       <Circle
                         key={`${s.name}-pt-${i}`}
                         cx={xAt(i)} cy={yAt(d.value, s.yAxis ?? 'left')}
-                        r={activeIdx === i ? 4 : 2.5}
+                        r={active ? 5 : 3.6}
+                        fill={s.color} fillOpacity={active ? 0.9 : 0.35}
+                        stroke={s.color} strokeWidth={1.6}
+                      />
+                    ) : (
+                      <Circle
+                        key={`${s.name}-pt-${i}`}
+                        cx={xAt(i)} cy={yAt(d.value, s.yAxis ?? 'left')}
+                        r={active ? 4 : 2.5}
                         fill={s.color}
                       />
                     );
@@ -318,29 +367,46 @@ export function LineChart({
                 >
                   {tooltip.dateLabel}
                 </SvgText>
-                {tooltip.lines.map((line, i) => (
-                  <G key={line.name}>
-                    <Circle
-                      cx={tooltip.tx + tooltip.padding + 4}
-                      cy={tooltip.ty + tooltip.headerH + i * tooltip.lineH + 4}
-                      r={3} fill={line.color}
-                    />
-                    <SvgText
-                      x={tooltip.tx + tooltip.padding + 12}
-                      y={tooltip.ty + tooltip.headerH + i * tooltip.lineH + 7}
-                      fill={colors.textDim} fontSize={10}
-                    >
-                      {line.name}
-                    </SvgText>
-                    <SvgText
-                      x={tooltip.tx + tooltip.tooltipW - tooltip.padding}
-                      y={tooltip.ty + tooltip.headerH + i * tooltip.lineH + 7}
-                      fill={colors.text} fontSize={11} fontWeight="700" textAnchor="end"
-                    >
-                      {line.valStr}
-                    </SvgText>
-                  </G>
-                ))}
+                {/* Rows are laid out cumulatively because a `describe` note
+                    adds a second line under its series. */}
+                {tooltip.lines.map((line, i) => {
+                  const row = tooltip.lines
+                    .slice(0, i)
+                    .reduce((a, l) => a + (l.note ? 2 : 1), 0);
+                  const baseY = tooltip.ty + tooltip.headerH + row * tooltip.lineH;
+                  return (
+                    <G key={line.name}>
+                      <Circle
+                        cx={tooltip.tx + tooltip.padding + 4}
+                        cy={baseY + 4}
+                        r={3} fill={line.color}
+                      />
+                      <SvgText
+                        x={tooltip.tx + tooltip.padding + 12}
+                        y={baseY + 7}
+                        fill={colors.textDim} fontSize={10}
+                      >
+                        {line.name}
+                      </SvgText>
+                      <SvgText
+                        x={tooltip.tx + tooltip.tooltipW - tooltip.padding}
+                        y={baseY + 7}
+                        fill={colors.text} fontSize={11} fontWeight="700" textAnchor="end"
+                      >
+                        {line.valStr}
+                      </SvgText>
+                      {line.note && (
+                        <SvgText
+                          x={tooltip.tx + tooltip.tooltipW - tooltip.padding}
+                          y={baseY + tooltip.lineH + 6}
+                          fill={line.note.color} fontSize={10} fontWeight="800" textAnchor="end"
+                        >
+                          {line.note.label}
+                        </SvgText>
+                      )}
+                    </G>
+                  );
+                })}
               </G>
             )}
           </Svg>
@@ -358,16 +424,25 @@ export function LineChart({
   );
 }
 
+/**
+ * Round up to a readable axis maximum.
+ *
+ * The old ladder was [1, 2, 2.5, 5, 10], which jumps far too coarsely at the
+ * top: a weekly load peaking at 6,000 got a 10,000 axis and a fatigue series
+ * peaking at 181 got 200, so between a third and a half of every chart was
+ * empty. This ladder keeps at most ~15% headroom above the data.
+ */
+/** SVG ids must be stable and safe — series names are free text. */
+function slug(name: string): string {
+  return name.replace(/[^a-zA-Z0-9]/g, '') || 'series';
+}
+
 function niceMax(v: number): number {
   if (v <= 0) return 1;
   const pow = Math.pow(10, Math.floor(Math.log10(v)));
   const n = v / pow;
-  let nice;
-  if (n <= 1) nice = 1;
-  else if (n <= 2) nice = 2;
-  else if (n <= 2.5) nice = 2.5;
-  else if (n <= 5) nice = 5;
-  else nice = 10;
+  const ladder = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8, 9, 10];
+  const nice = ladder.find((x) => n <= x + 1e-9) ?? 10;
   return nice * pow;
 }
 

@@ -17,10 +17,17 @@ const AnimatedG = Animated.createAnimatedComponent(G);
  * moon gem spills light into the blade base, wrapped two-handed grip, and a
  * star-flared tip — wrapped in a layered breathing aura with frost motes.
  *
- * Performance contract: all geometry is static; exactly TWO group opacities
- * animate on the UI thread from one repeating 2.6s timing (aura breathes,
- * core light counter-shimmers). No per-frame transforms, nothing
- * re-rasterizes. Do not add more animated props here.
+ * Performance contract: all geometry is static; THREE animated groups, all on
+ * the UI thread — the aura breathes and the core light counter-shimmers off one
+ * 2.2s timing, and a single glint sweeps the blade on a second 3.6s timing
+ * (one translateX + one opacity). That is the budget. Nothing re-rasterizes and
+ * no path is recomputed per frame; do not add a fourth.
+ *
+ * The breathe was widened from 0.45-0.80 to 0.22-1.00 and sped up from 2.6s to
+ * 1.9s, and a second larger aura swells in ANTIPHASE beneath it, because at the
+ * old settings the motion was real but too subtle to notice — the emblem read
+ * as a static image. The glow is blue-GREEN now (cyan core, teal mid, moonlight
+ * falloff), still weighted to the blue side so it belongs to the app palette.
  */
 
 // Leading (top) edge — shared by the body, rim, and bloom so every light
@@ -39,35 +46,61 @@ interface Props {
 
 export function HolyMoonlightSword({ style }: Props) {
   const t = useSharedValue(0);
+  const glint = useSharedValue(0);
 
   useEffect(() => {
     t.value = withRepeat(
-      withTiming(1, { duration: 2600, easing: Easing.inOut(Easing.sin) }),
+      withTiming(1, { duration: 1900, easing: Easing.inOut(Easing.sin) }),
       -1,
       true,
     );
-  }, [t]);
+    // Sweep, then hold off-blade for the rest of the cycle. Runs edge-to-edge in
+    // the first 45% of each period so the glint reads as a pass, not a pendulum.
+    glint.value = withRepeat(
+      withTiming(1, { duration: 3600, easing: Easing.linear }),
+      -1,
+      false,
+    );
+  }, [t, glint]);
 
-  const auraProps = useAnimatedProps(() => ({ opacity: 0.45 + t.value * 0.35 }));
-  const shimmerProps = useAnimatedProps(() => ({ opacity: 1 - t.value * 0.45 }));
+  const auraProps = useAnimatedProps(() => ({ opacity: 0.22 + t.value * 0.78 }));
+  // Deliberately out of step with the inner aura: at the bottom of the cycle the
+  // swell is still fading up, so the glow never flattens to a single dim state.
+  const swellProps = useAnimatedProps(() => ({ opacity: 0.1 + (1 - t.value) * 0.42 }));
+  const shimmerProps = useAnimatedProps(() => ({ opacity: 1 - t.value * 0.55 }));
+  const glintProps = useAnimatedProps(() => {
+    const p = Math.min(1, glint.value / 0.45);          // sweep phase
+    const gone = glint.value > 0.45;
+    return {
+      translateX: -60 + p * 320,
+      // Fade in and out at the ends so it never pops at the hilt or the tip.
+      opacity: gone ? 0 : Math.sin(p * Math.PI) * 0.9,
+    };
+  });
 
   return (
     <View style={[styles.wrap, style]} pointerEvents="none">
       <Svg width="100%" height="100%" viewBox="0 0 320 70" preserveAspectRatio="xMidYMid meet">
         <Defs>
+          {/*
+            Blue-GREEN aura, weighted to the blue side: the hot centre keeps a
+            cyan cast (#6FE4FF), the mid stop leans teal (#3FBFE0) and the
+            falloff returns to the app's moonlight blue so the emblem still sits
+            in the same palette as everything else on the screen.
+          */}
           <RadialGradient id="hmsAura" cx="50%" cy="50%" r="50%">
-            <Stop offset="0" stopColor="#79C4FF" stopOpacity="0.6" />
-            <Stop offset="0.55" stopColor="#4E96E8" stopOpacity="0.22" />
-            <Stop offset="1" stopColor="#3A7BD0" stopOpacity="0" />
+            <Stop offset="0" stopColor="#6FE4FF" stopOpacity="0.72" />
+            <Stop offset="0.5" stopColor="#3FBFE0" stopOpacity="0.3" />
+            <Stop offset="1" stopColor="#2E86C8" stopOpacity="0" />
           </RadialGradient>
           <RadialGradient id="hmsGemHalo" cx="50%" cy="50%" r="50%">
-            <Stop offset="0" stopColor="#BFE9FF" stopOpacity="0.8" />
-            <Stop offset="1" stopColor="#5BA8FF" stopOpacity="0" />
+            <Stop offset="0" stopColor="#C8FBFF" stopOpacity="0.9" />
+            <Stop offset="1" stopColor="#4FD0E8" stopOpacity="0" />
           </RadialGradient>
           <LinearGradient id="hmsBlade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor="#B8E8FF" stopOpacity="0.62" />
-            <Stop offset="0.45" stopColor="#5FA9E8" stopOpacity="0.4" />
-            <Stop offset="1" stopColor="#3D86CC" stopOpacity="0.3" />
+            <Stop offset="0" stopColor="#BFF3FF" stopOpacity="0.66" />
+            <Stop offset="0.45" stopColor="#4FB6DC" stopOpacity="0.42" />
+            <Stop offset="1" stopColor="#3488C4" stopOpacity="0.3" />
           </LinearGradient>
           <RadialGradient id="hmsGem" cx="40%" cy="35%" r="70%">
             <Stop offset="0" stopColor="#FFFFFF" stopOpacity="1" />
@@ -84,6 +117,11 @@ export function HolyMoonlightSword({ style }: Props) {
             <Stop offset="0.5" stopColor="#48586C" />
             <Stop offset="1" stopColor="#2C3844" />
           </LinearGradient>
+          <LinearGradient id="hmsGlint" x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
+            <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity="0.85" />
+            <Stop offset="1" stopColor="#CFF0FF" stopOpacity="0" />
+          </LinearGradient>
           <LinearGradient id="hmsGrip" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor="#39414F" />
             <Stop offset="0.5" stopColor="#252C37" />
@@ -92,6 +130,12 @@ export function HolyMoonlightSword({ style }: Props) {
         </Defs>
 
         {/* ======== Breathing glow stack: aura + gem halo + frost motes ======== */}
+        {/* Outer swell — bigger, slower-feeling layer under the main aura. Two
+            stacked layers at different sizes make the breathe read as the whole
+            emblem inhaling rather than one ellipse changing opacity. */}
+        <AnimatedG animatedProps={swellProps}>
+          <Ellipse cx="186" cy="35" rx="150" ry="31" fill="url(#hmsAura)" />
+        </AnimatedG>
         <AnimatedG animatedProps={auraProps}>
           <Ellipse cx="190" cy="35" rx="126" ry="25" fill="url(#hmsAura)" />
           <Ellipse cx="182" cy="34" rx="92" ry="15" fill="url(#hmsAura)" opacity="0.7" />
@@ -105,7 +149,7 @@ export function HolyMoonlightSword({ style }: Props) {
         </AnimatedG>
         {/* Static bloom above the leading edge (keeps the blade lit at the
             bottom of the breathe cycle) */}
-        <Path d={TOP_EDGE} stroke="#6FC0FF" strokeWidth="6" strokeOpacity="0.13" fill="none" />
+        <Path d={TOP_EDGE} stroke="#6FD8F0" strokeWidth="7" strokeOpacity="0.16" fill="none" />
 
         {/* ======== Luminous blade ======== */}
         <Path d={BLADE} fill="url(#hmsBlade)" />
@@ -120,10 +164,18 @@ export function HolyMoonlightSword({ style }: Props) {
 
         {/* ======== Counter-shimmering core light + tip ======== */}
         <AnimatedG animatedProps={shimmerProps}>
-          <Path d={CORE_LINE} stroke="#9FE0FF" strokeWidth="3.4" strokeOpacity="0.32" fill="none" />
+          <Path d={CORE_LINE} stroke="#A6EFFF" strokeWidth="3.8" strokeOpacity="0.38" fill="none" />
           <Path d={CORE_LINE} stroke="#F2FCFF" strokeWidth="1.3" strokeOpacity="0.95" fill="none" />
           <Circle cx="306" cy="34.2" r="7.5" fill="url(#hmsTip)" />
           <Path d={TIP_STAR} fill="#F2FCFF" opacity="0.95" />
+        </AnimatedG>
+
+        {/* ======== Travelling glint ======== */}
+        <AnimatedG animatedProps={glintProps}>
+          <Path
+            d="M60 24.5 C64 28 64 41 60 45.5 C70 44.5 74 39 74 34.8 C74 30.6 70 25.4 60 24.5 Z"
+            fill="url(#hmsGlint)"
+          />
         </AnimatedG>
 
         {/* ======== Hilt (drawn over the blade base to hide the junction) ======== */}

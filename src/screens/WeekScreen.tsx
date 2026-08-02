@@ -155,6 +155,8 @@ export default function WeekScreen() {
 
   const completed = weekSessions.filter(isCompletedSession);
   const planned = weekSessions.filter((s) => s.status === 'Planned');
+  const completedByDay = useMemo(() => groupByDay(completed), [completed]);
+  const plannedByDay = useMemo(() => groupByDay(planned), [planned]);
 
   const weekLabel = isCurrentWeek
     ? 'This week'
@@ -359,24 +361,50 @@ export default function WeekScreen() {
 
       {completed.length > 0 && (
         <Section title={`Completed (${completed.length})`}>
-          {completed.map((s) => (
-            <SessionCard
-              showDate
-              key={s.id} session={s}
-              onPress={() => nav.navigate('AddSession', { sessionId: s.id })}
-            />
+          {/* Grouped by DAY. A flat list of cards each carrying its own little
+              date was hard to read as a week — the shape of the week is the
+              point of this screen, so the day is a heading and everything that
+              happened on it sits underneath. */}
+          {completedByDay.map(({ date: d, items, load }) => (
+            <View key={d} style={styles.dayGroup}>
+              <View style={styles.dayHeading}>
+                <Text style={styles.dayHeadingDay}>{format(parseDateString(d), 'EEEE')}</Text>
+                <Text style={styles.dayHeadingDate}>{format(parseDateString(d), 'M/d')}</Text>
+                <Text style={styles.dayHeadingLoad}>
+                  {load}
+                  <Text style={styles.dayHeadingLoadUnit}> pts</Text>
+                </Text>
+              </View>
+              {items.map((s) => (
+                <SessionCard
+                  key={s.id} session={s}
+                  onPress={() => nav.navigate('AddSession', { sessionId: s.id })}
+                />
+              ))}
+            </View>
           ))}
         </Section>
       )}
 
       {planned.length > 0 && (
         <Section title={`Planned (${planned.length})`}>
-          {planned.map((s) => (
-            <SessionCard
-              showDate
-              key={s.id} session={s}
-              onPress={() => nav.navigate('AddSession', { sessionId: s.id })}
-            />
+          {plannedByDay.map(({ date: d, items, load }) => (
+            <View key={d} style={styles.dayGroup}>
+              <View style={styles.dayHeading}>
+                <Text style={styles.dayHeadingDay}>{format(parseDateString(d), 'EEEE')}</Text>
+                <Text style={styles.dayHeadingDate}>{format(parseDateString(d), 'M/d')}</Text>
+                <Text style={styles.dayHeadingLoad}>
+                  {load}
+                  <Text style={styles.dayHeadingLoadUnit}> pts</Text>
+                </Text>
+              </View>
+              {items.map((s) => (
+                <SessionCard
+                  key={s.id} session={s}
+                  onPress={() => nav.navigate('AddSession', { sessionId: s.id })}
+                />
+              ))}
+            </View>
           ))}
         </Section>
       )}
@@ -482,6 +510,29 @@ function Totals({ label, value, onPress }: { label: string; value: number; onPre
     return <Pressable style={styles.total} onPress={onPress}>{content}</Pressable>;
   }
   return <View style={styles.total}>{content}</View>;
+}
+
+/**
+ * Bucket sessions by date, calendar order. Both week lists group by day — the
+ * shape of the week is what this screen is for, and a flat list of cards each
+ * carrying its own small date never read that way.
+ */
+function groupByDay(list: Session[]): Array<{ date: string; items: Session[]; load: number }> {
+  const byDate = new Map<string, Session[]>();
+  for (const s of list) {
+    const arr = byDate.get(s.date);
+    if (arr) arr.push(s); else byDate.set(s.date, [s]);
+  }
+  return [...byDate.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, items]) => ({
+      date,
+      items,
+      // The day's total, so the heading answers "how big was Wednesday?" without
+      // adding the cards up by eye. This is the same series the Load-by-day
+      // chart plots, just stated numerically.
+      load: Math.round(items.reduce((a, s) => a + (s.loadScore ?? 0), 0)),
+    }));
 }
 
 function MinutesStat({
@@ -643,4 +694,22 @@ const styles = StyleSheet.create({
   avgUnit: { color: colors.textDim, fontSize: fontSize.sm, fontWeight: '600' },
   avgLabel: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2, letterSpacing: 0.4 },
   avgsFootnote: { color: colors.textFaint, fontSize: fontSize.xs, marginTop: spacing.sm, textAlign: 'center' },
+
+  dayGroup: { gap: spacing.sm },
+  dayHeading: {
+    flexDirection: 'row', alignItems: 'baseline', gap: 8,
+    marginTop: spacing.xs, marginBottom: 2, paddingHorizontal: 2,
+  },
+  // Deliberately unlike the "Completed" section title: uppercase, tracked out,
+  // smaller — a rule over the day rather than a heading competing with it.
+  dayHeadingDay: {
+    color: colors.text, fontSize: fontSize.xs, fontWeight: '800',
+    letterSpacing: 1.1, textTransform: 'uppercase',
+  },
+  dayHeadingDate: { color: colors.textFaint, fontSize: fontSize.xs, fontWeight: '600' },
+  dayHeadingLoad: {
+    marginLeft: 'auto',
+    color: colors.text, fontSize: fontSize.xs, fontWeight: '800',
+  },
+  dayHeadingLoadUnit: { color: colors.textFaint, fontSize: 9, fontWeight: '700' },
 });

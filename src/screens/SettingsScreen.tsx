@@ -10,6 +10,7 @@ import { colors, spacing, fontSize, radius } from '../theme';
 import { Settings, DEFAULT_SETTINGS } from '../types';
 import { getSettings, saveSettings, exportAllAsJson } from '../storage';
 import { todayString } from '../dates';
+import { DEFAULT_RESTING_KCAL_PER_DAY } from '../health';
 import * as haptics from '../haptics';
 import { toast } from '../toast';
 import { syncMorningReadinessReminder, notificationsAvailable } from '../notifications';
@@ -30,6 +31,7 @@ export default function SettingsScreen() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [maxHr, setMaxHr] = useState<string>(String(DEFAULT_SETTINGS.maxHeartRate ?? 190));
   const [sleepNeed, setSleepNeed] = useState<string>('8');
+  const [restingKcal, setRestingKcal] = useState<string>(String(DEFAULT_RESTING_KCAL_PER_DAY));
   const [compDate, setCompDate] = useState<string>('');
   const [compName, setCompName] = useState<string>('');
   const [remindOn, setRemindOn] = useState(false);
@@ -57,6 +59,7 @@ export default function SettingsScreen() {
       setSettings(s);
       setMaxHr(String(s.maxHeartRate ?? 190));
       setSleepNeed(String(s.sleepNeedHours ?? 8));
+      setRestingKcal(String(s.restingCaloriesPerDay ?? DEFAULT_RESTING_KCAL_PER_DAY));
       setCompDate(s.competitionDate ?? '');
       setCompName(s.competitionName ?? '');
       setRemindOn(!!s.morningReadinessReminder);
@@ -109,6 +112,7 @@ export default function SettingsScreen() {
       restingHeartRate: parseInt(restingHr, 10) || DEFAULT_SETTINGS.restingHeartRate,
       bodyWeightKg: lb > 0 ? +(lb / 2.2046).toFixed(1) : DEFAULT_SETTINGS.bodyWeightKg,
       sleepNeedHours: (() => { const n = parseFloat(sleepNeed); return n >= 4 && n <= 12 ? n : undefined; })(),
+      restingCaloriesPerDay: (() => { const n = parseInt(restingKcal, 10); return n >= 800 && n <= 5000 ? n : undefined; })(),
       competitionDate: /^\d{4}-\d{2}-\d{2}$/.test(compDate.trim()) ? compDate.trim() : undefined,
       competitionName: compName.trim() || undefined,
       morningReadinessReminder: remindOn,
@@ -250,13 +254,25 @@ export default function SettingsScreen() {
                 keyboardType="decimal-pad" placeholder="176" placeholderTextColor={colors.textFaint}
               />
             </View>
-            <View style={styles.col} />
+            <View style={styles.col}>
+              <Text style={styles.hrLabel}>Resting kcal / day</Text>
+              <TextInput
+                style={styles.textInput} value={restingKcal} onChangeText={setRestingKcal}
+                keyboardType="number-pad" placeholder={String(DEFAULT_RESTING_KCAL_PER_DAY)}
+                placeholderTextColor={colors.textFaint}
+              />
+            </View>
           </View>
+          <Text style={styles.hint}>
+            Resting burn is what your body uses doing nothing. Garmin knows it, but intervals.icu
+            does not publish it, so it is entered here. It feeds "Burned" on Today and in Nutrition,
+            along with your sessions and your step count.
+          </Text>
         </Card>
       </Section>
 
       <Section
-        title="Sleep need"
+        title="Sleep need & resting burn"
         subtitle="Your own nightly target. Sleep debt is measured against this — leaving it at 8 h when you habitually sleep less pins the debt at its cap where it can never tell you anything."
       >
         <Card>

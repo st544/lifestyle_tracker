@@ -16,7 +16,6 @@ import WeekScreen from './src/screens/WeekScreen';
 import TrendsScreen from './src/screens/TrendsScreen';
 import AddSessionScreen from './src/screens/AddSessionScreen';
 import DayDetailScreen from './src/screens/DayDetailScreen';
-import BackfillScreen from './src/screens/BackfillScreen';
 import GoalsScreen from './src/screens/GoalsScreen';
 import DailyLogScreen from './src/screens/DailyLogScreen';
 import CsvImportScreen from './src/screens/CsvImportScreen';
@@ -158,7 +157,6 @@ export default function App() {
               options={{ title: 'Session', presentation: 'modal' }}
             />
             <Root.Screen name="DayDetail" component={DayDetailScreen} options={{ title: 'Day' }} />
-            <Root.Screen name="Backfill" component={BackfillScreen} options={{ title: 'Backfill Week' }} />
             <Root.Screen name="Goals" component={GoalsScreen} options={{ title: 'Goals', presentation: 'modal' }} />
             <Root.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings', presentation: 'modal' }} />
             <Root.Screen name="DailyLog" component={DailyLogScreen} options={{ title: 'Daily Log', presentation: 'modal' }} />

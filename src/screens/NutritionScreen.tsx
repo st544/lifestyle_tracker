@@ -8,13 +8,13 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 
 import { colors, spacing, fontSize, radius } from '../theme';
-import { FoodEntry, Recipe, Session, Settings, DEFAULT_SETTINGS } from '../types';
+import { DailyLog, FoodEntry, Recipe, Session, Settings, DEFAULT_SETTINGS } from '../types';
 import {
   getFoodEntriesForDate, addFoodEntry, deleteFoodEntry, updateFoodEntry,
-  getRecipes, deleteRecipe, getSettings, getSessionsForDate,
+  getRecipes, deleteRecipe, getSettings, getSessionsForDate, getDailyLog,
 } from '../storage';
 import { todayString, formatLong } from '../dates';
-import { isCompletedSession } from '../load';
+import { dailyEnergyBurn } from '../health';
 import { Section, Card } from '../components/Section';
 import { FoodSearchModal, PickedFood } from '../components/FoodSearchModal';
 import { FoodAmountPicker } from '../components/FoodAmountPicker';
@@ -35,6 +35,7 @@ export default function NutritionScreen() {
   const [entries, setEntries] = useState<FoodEntry[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [log, setLog] = useState<DailyLog | undefined>(undefined);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [searchOpen, setSearchOpen] = useState(false);
   /** Entry being re-measured (tap a logged row), plus its pending amount. */
@@ -42,10 +43,11 @@ export default function NutritionScreen() {
   const [editAmount, setEditAmount] = useState<{ grams: number; description: string } | null>(null);
 
   const load = useCallback(async () => {
-    const [e, r, st, s] = await Promise.all([
+    const [e, r, st, s, l] = await Promise.all([
       getFoodEntriesForDate(date), getRecipes(), getSettings(), getSessionsForDate(date),
+      getDailyLog(date),
     ]);
-    setEntries(e); setRecipes(r); setSettings(st); setSessions(s);
+    setEntries(e); setRecipes(r); setSettings(st); setSessions(s); setLog(l);
   }, [date]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -58,11 +60,13 @@ export default function NutritionScreen() {
   const protein = round0(entries.reduce((sum, e) => sum + (e.proteinG || 0), 0));
   const carbs = round0(entries.reduce((sum, e) => sum + (e.carbsG || 0), 0));
   const fat = round0(entries.reduce((sum, e) => sum + (e.fatG || 0), 0));
-  const burned = Math.round(
-    sessions
-      .filter(isCompletedSession)
-      .reduce((sum, s) => sum + (s.activeCalories || 0), 0),
-  );
+  // Resting + sessions + everyday steps. Sessions alone made a rest day read as
+  // burning nothing, and the Net figure with it.
+  const energy = dailyEnergyBurn(log ? [log] : [], sessions, date, {
+    restingKcalPerDay: settings.restingCaloriesPerDay,
+    bodyWeightKg: settings.bodyWeightKg,
+  });
+  const burned = energy.totalKcal;
   const goal = settings.dailyCalorieGoal;
   const pct = goal && goal > 0 ? Math.min(100, (consumed / goal) * 100) : 0;
   const remaining = goal ? goal - consumed : undefined;

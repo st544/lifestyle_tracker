@@ -139,6 +139,11 @@ export interface Settings {
   // USDA FoodData Central API key (free at fdc.nal.usda.gov). Stored locally
   // only; used for the nutrition food search.
   usdaApiKey?: string;
+  /**
+   * Resting (BMR/RMR) calories over 24 h. Garmin knows this but intervals.icu
+   * does not publish it, so it is entered rather than imported. Default 1684.
+   */
+  restingCaloriesPerDay?: number;
   // Daily calorie intake goal (kcal). Optional — drives the nutrition progress bar.
   dailyCalorieGoal?: number;
   /**

@@ -21,11 +21,13 @@ interface Props {
   emptyMessage?: string;
   /** Hide the Total stat (e.g. sleep hours — a summed total is meaningless). */
   showTotal?: boolean;
+  /** Widest a single bar may be drawn, px. Slots keep their spacing regardless. */
+  maxBarWidth?: number;
 }
 
 export function BarChart({
   title, subtitle, data, color = colors.primary,
-  height = 150, format, target, emptyMessage, showTotal = true,
+  height = 150, format, target, emptyMessage, showTotal = true, maxBarWidth = 18,
 }: Props) {
   const [w, setW] = useState(0);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
@@ -49,10 +51,15 @@ export function BarChart({
 
   const allZero = data.every((d) => d.value === 0);
 
-  const barGap = 4;
-  const barW = data.length > 0
+  // Cap the bar width. With seven days across a full-width card the bars came
+  // out ~40px each and read as a solid block; the slot stays the same so the
+  // x-positions are unchanged, the drawn bar is just narrower inside it.
+  const barGap = 2;   // tighter: the bars are capped narrow, so wide gaps read as holes
+  const slotW = data.length > 0
     ? Math.max(2, (innerW - barGap * Math.max(0, data.length - 1)) / data.length)
     : 0;
+  const barW = Math.min(slotW, maxBarWidth);
+  const barInset = (slotW - barW) / 2;
 
   const total = data.reduce((sum, d) => sum + d.value, 0);
   const avg = data.length > 0 ? total / data.length : 0;
@@ -65,8 +72,9 @@ export function BarChart({
       setActiveIdx(null);
       return;
     }
-    // Each bar (with its trailing gap) is (barW + barGap) wide.
-    const step = barW + barGap;
+    // Each SLOT (bar + its trailing gap) is the hit region — the drawn bar may
+    // be narrower than its slot, but tapping anywhere in the column should work.
+    const step = slotW + barGap;
     const idx = Math.max(0, Math.min(data.length - 1, Math.floor((x - padL) / step)));
     setActiveIdx(idx === activeIdx ? null : idx);
   };
@@ -74,7 +82,7 @@ export function BarChart({
   // Tooltip geometry
   const tooltip = (() => {
     if (activeIdx == null || !data[activeIdx]) return null;
-    const x = padL + activeIdx * (barW + barGap) + barW / 2;
+    const x = padL + activeIdx * (slotW + barGap) + slotW / 2;
     const valStr = fmt(data[activeIdx].value);
     const label = data[activeIdx].label;
     const tooltipW = 100;
@@ -89,7 +97,9 @@ export function BarChart({
   return (
     <View style={styles.card}>
       <View style={styles.header}>
-        <View>
+        {/* flexShrink on the title block, flexShrink:0 on the stats — without
+            it a long subtitle pushed Latest/Avg/Total off the right edge. */}
+        <View style={styles.headerText}>
           <Text style={styles.title}>{title}</Text>
           {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
@@ -138,7 +148,8 @@ export function BarChart({
 
             {/* bars */}
             {data.map((d, i) => {
-              const x = padL + i * (barW + barGap);
+              const slotX = padL + i * (slotW + barGap);
+              const x = slotX + barInset;
               const h = niceMax === 0 ? 0 : innerH * (d.value / niceMax);
               const y = padT + innerH - h;
               const isLast = i === data.length - 1;
@@ -154,7 +165,7 @@ export function BarChart({
                   {/* x label every other for dense series */}
                   {(data.length <= 8 || i % 2 === 0 || isLast) && (
                     <SvgText
-                      x={x + barW / 2} y={padT + innerH + 14}
+                      x={slotX + slotW / 2} y={padT + innerH + 14}
                       fill={colors.textFaint} fontSize={9} textAnchor="middle"
                     >
                       {d.label}
@@ -241,7 +252,8 @@ const styles = StyleSheet.create({
   },
   title: { color: colors.text, fontSize: fontSize.md, fontWeight: '700' },
   subtitle: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 2 },
-  stats: { flexDirection: 'row', gap: spacing.md },
+  headerText: { flex: 1, flexShrink: 1, paddingRight: spacing.sm },
+  stats: { flexDirection: 'row', gap: spacing.md, flexShrink: 0 },
   stat: { alignItems: 'flex-end' },
   statValue: { color: colors.text, fontSize: fontSize.md, fontWeight: '800' },
   statLabel: { color: colors.textFaint, fontSize: fontSize.xs, letterSpacing: 0.4 },

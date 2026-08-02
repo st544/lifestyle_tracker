@@ -172,6 +172,11 @@ export default function TrendsScreen() {
       data: weekly.map((w) => ({ label: w.label, value: fitnessAtWeekEnd(w.startStr)?.form ?? null })),
       yAxis: 'left',
       format: (v) => v.toFixed(0),
+      // A bare "−14" says nothing about whether that is good. The zone does.
+      describe: (v) => {
+        const z = formZone(v);
+        return { label: z.label, color: z.color };
+      },
     },
   ];
 
@@ -240,7 +245,20 @@ export default function TrendsScreen() {
     });
   }, [weekly, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn]);
   const workoutMinData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.workoutMinutes }));
-  const milesData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.miles }));
+  // A LINE, not bars: weekly mileage is a continuous quantity you read as a
+  // trend, and zero-mileage weeks left gaps in the bar chart that looked like
+  // missing data rather than weeks without a run.
+  const milesSeries: LineSeries[] = [
+    {
+      name: 'Miles',
+      color: typeColors.Run,
+      data: weekly.map((w) => ({ label: w.label, value: w.miles })),
+      yAxis: 'left',
+      format: (v) => v.toFixed(1),
+      area: true,
+      hollowDots: true,
+    },
+  ];
 
   // Per-activity weekly counts (BJJ, Lift, Run, Climb)
   const perType = (t: SessionType): BarPoint[] =>
@@ -433,11 +451,11 @@ export default function TrendsScreen() {
             color={typeColors.Lift}
             format={(v) => `${Math.round(v)}m`}
           />
-          <BarChart
+          <LineChart
             title="Miles run"
-            data={milesData}
-            color={typeColors.Run}
-            format={(v) => v.toFixed(1)}
+            subtitle="Weekly total"
+            series={milesSeries}
+            height={180}
             emptyMessage="Add miles to Run sessions to see this chart fill in."
           />
         </View>

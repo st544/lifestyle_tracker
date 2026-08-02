@@ -19,6 +19,7 @@ import { WeekDaysRing } from '../components/WeekDaysRing';
 import { HolyMoonlightSword } from '../components/HolyMoonlightSword';
 import { AcwrCard } from '../components/AcwrCard';
 import { HealthSnapshotCard } from '../components/HealthSnapshotCard';
+import { dailyEnergyBurn } from '../health';
 import { CompetitionCard } from '../components/CompetitionCard';
 import { MonotonyCard } from '../components/MonotonyCard';
 import { calculateMonotony, competitionPhase, competitionRetrospective } from '../training-plan';
@@ -182,7 +183,13 @@ export default function TodayScreen() {
 
   // Nutrition summary (today)
   const calConsumed = Math.round(foodEntries.reduce((a, e) => a + (e.calories || 0), 0));
-  const calBurned = Math.round(done.reduce((a, s) => a + (s.activeCalories || 0), 0));
+  // TOTAL burn — resting + sessions + everyday steps, not just sessions. On a
+  // rest day the old figure was 0, which made "Net" meaningless.
+  const energy = dailyEnergyBurn(dailyLogs, sessions, today, {
+    restingKcalPerDay: settings.restingCaloriesPerDay,
+    bodyWeightKg: settings.bodyWeightKg,
+  });
+  const calBurned = energy.totalKcal;
   const proteinSum = Math.round(foodEntries.reduce((a, e) => a + (e.proteinG || 0), 0));
   const carbsSum = Math.round(foodEntries.reduce((a, e) => a + (e.carbsG || 0), 0));
   const fatSum = Math.round(foodEntries.reduce((a, e) => a + (e.fatG || 0), 0));
@@ -294,22 +301,22 @@ export default function TodayScreen() {
         }
       >
         <FadeInView delay={0} spring>
-          <View style={styles.heroRow}>
-            {/* Date + glowing Holy Moonlight Sword fill the left */}
-            <View style={styles.heroLeft}>
-              <View style={styles.heroDate}>
-                <Text style={styles.dim}>{format(parseDateString(today), 'EEEE')}</Text>
-                <Text style={styles.h1}>
-                  {format(parseDateString(today), 'MMMM d')}
-                  <Text style={styles.year}>{format(parseDateString(today), ', yyyy')}</Text>
-                </Text>
-              </View>
-              <HolyMoonlightSword style={styles.sword} />
+          {/*
+            TWO rows, not two columns. Row 1 is the date against the streak
+            indicators; row 2 puts the sword on the SAME baseline as the Goals /
+            settings buttons, which is what makes the block read as one header
+            rather than two stacks of different heights. The date gets the whole
+            left half now that Backfill is gone, so "August 2" never wraps —
+            which is what the old ", 2026" line actually was.
+          */}
+          <View style={styles.heroTop}>
+            <View style={styles.heroDate}>
+              <Text style={styles.weekday}>{format(parseDateString(today), 'EEEE')}</Text>
+              <Text style={styles.h1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                {format(parseDateString(today), 'MMMM d')}
+              </Text>
             </View>
-
-            {/* Controls — indicators stacked above the buttons, right-aligned */}
-            <View style={styles.heroControls}>
-              <View style={styles.heroIndicators}>
+            <View style={styles.heroIndicators}>
               <Pressable
                 style={styles.streakChip}
                 onPress={() => { haptics.tap(); nav.navigate('Tabs', { screen: 'Calendar' } as any); }}
@@ -327,21 +334,20 @@ export default function TodayScreen() {
                 <WeekDaysRing value={daysTrained} max={7} size={38} color={zelda.skyTeal} />
               </Pressable>
             </View>
+          </View>
 
+          <View style={styles.heroBottom}>
+            <HolyMoonlightSword style={styles.sword} />
             <View style={styles.heroBtns}>
               <Pressable style={styles.iconBtn} onPress={() => { haptics.tap(); nav.navigate('Goals'); }}>
                 <Ionicons name="flag-outline" size={16} color={colors.text} />
                 <Text style={styles.iconBtnText}>Goals</Text>
               </Pressable>
-              <Pressable style={styles.iconBtn} onPress={() => { haptics.tap(); nav.navigate('Backfill'); }}>
-                <Ionicons name="time-outline" size={16} color={colors.text} />
-                <Text style={styles.iconBtnText}>Backfill</Text>
-              </Pressable>
-              <Pressable style={styles.gearBtn} onPress={() => { haptics.tap(); nav.navigate('Settings'); }}>
-                <Ionicons name="settings-outline" size={18} color={colors.text} />
+              <Pressable style={styles.iconBtn} onPress={() => { haptics.tap(); nav.navigate('Settings'); }}>
+                <Ionicons name="settings-outline" size={16} color={colors.text} />
+                <Text style={styles.iconBtnText}>Settings</Text>
               </Pressable>
             </View>
-          </View>
           </View>
         </FadeInView>
 
@@ -373,6 +379,8 @@ export default function TodayScreen() {
             log={todayLog}
             dailyLogs={dailyLogs}
             sessions={sessions}
+            restingCaloriesPerDay={settings.restingCaloriesPerDay}
+            bodyWeightKg={settings.bodyWeightKg}
             sleepNeedHours={settings.sleepNeedHours}
           />
         </FadeInView>
@@ -598,36 +606,29 @@ function WeekStat({ label, value }: { label: string; value: number }) {
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: colors.bg },
   container: { padding: spacing.lg, paddingTop: spacing.sm, gap: spacing.md },
-  heroRow: {
+  heroTop: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
+  },
+  heroDate: { flex: 1, minWidth: 0 },
+  weekday: { color: colors.textDim, fontSize: fontSize.md, fontWeight: '500' },
+  heroBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginTop: 2,
     marginBottom: -spacing.xs,
   },
-  heroLeft: { flex: 1 },
-  heroControls: {
-    alignItems: 'flex-end',
-    // Was spacing.sm with the column bottom-aligned, which left an obvious
-    // empty band under the streak chip. Tighter gap + top alignment pulls the
-    // controls up into the space the date line occupies on the left.
-    gap: 6,
-    flexShrink: 0,
-    justifyContent: 'flex-start',
-  },
-  heroDate: {},
-  year: { color: colors.textDim, fontWeight: '600' },
-  sword: { marginTop: 2, width: '100%' },
+  // Sits in the bottom hero row beside the buttons, so it shares their
+  // baseline. Taller than before to balance the two-line date above it.
+  sword: { flex: 1, height: 64 },
   heroIndicators: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-  },
-  gearBtn: {
-    alignItems: 'center', justifyContent: 'center',
-    backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1,
-    paddingHorizontal: 10, paddingVertical: 8,
-    borderRadius: radius.pill,
   },
   streakChip: {
     flexDirection: 'row',

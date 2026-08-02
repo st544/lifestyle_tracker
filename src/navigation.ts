@@ -18,7 +18,6 @@ export type RootStackParamList = {
     startStatus?: 'Planned' | 'Completed';
   } | undefined;
   DayDetail: { date: string };
-  Backfill: undefined;
   Goals: undefined;
   Settings: undefined;
   DailyLog: { date?: string } | undefined;

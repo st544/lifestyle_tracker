@@ -6,10 +6,9 @@ import { colors, fontSize, radius, spacing } from '../theme';
 import { DailyLog, Session } from '../types';
 import {
   bodyBattery, batteryBand, sleepDebt, DEFAULT_SLEEP_NEED_H,
-  bodyBatteryHistory, overnightCharge,
+  bodyBatteryHistory, overnightCharge, dailyEnergyBurn,
 } from '../health';
 import { rhrStats } from '../hrv';
-import { isCompletedSession } from '../load';
 import { parseDateString, toDateString } from '../dates';
 import { InfoModal, InfoSection, infoStyles } from './InfoModal';
 import { FadeInView } from './FadeInView';
@@ -23,6 +22,10 @@ interface Props {
   sessions: Session[];
   /** Nightly sleep need (Settings). Defaults to 8 h. */
   sleepNeedHours?: number;
+  /** Resting burn over 24 h (Settings). Defaults to 1684 kcal. */
+  restingCaloriesPerDay?: number;
+  /** Body weight, for scaling the step-based portion of the burn. */
+  bodyWeightKg?: number;
 }
 
 /**
@@ -39,11 +42,14 @@ interface Props {
  * seeded from `date`, following DayDetailScreen — the parent still only ever
  * passes today.
  */
-export function HealthSnapshotCard({ date, log, dailyLogs, sessions, sleepNeedHours }: Props) {
+export function HealthSnapshotCard({
+  date, log, dailyLogs, sessions, sleepNeedHours, restingCaloriesPerDay, bodyWeightKg,
+}: Props) {
   const need = sleepNeedHours && sleepNeedHours > 0 ? sleepNeedHours : DEFAULT_SLEEP_NEED_H;
   const [infoOpen, setInfoOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [viewDate, setViewDate] = useState(date);
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
   // The `log` prop is today's; any other day is looked up. Collapsing back to
   // today resets the stepper so the card never reopens on a stale date.
@@ -71,22 +77,25 @@ export function HealthSnapshotCard({ date, log, dailyLogs, sessions, sleepNeedHo
     );
     if (next > date) return;          // never step into the future
     haptics.tap();
+    setSelectedDay(null);
     setViewDate(next);
   };
 
   const toggle = () => {
     haptics.tap();
-    if (expanded) setViewDate(date);  // collapse always returns to today
+    if (expanded) { setViewDate(date); setSelectedDay(null); }  // collapse resets
     setExpanded((v) => !v);
   };
 
   const band = batteryBand(battery.value);
 
-  const kcalBurned = Math.round(
-    sessions
-      .filter((s) => s.date === viewDate && isCompletedSession(s))
-      .reduce((a, s) => a + (s.activeCalories ?? 0), 0),
+  // TOTAL burn, not just sessions: resting + training + everyday steps. Session
+  // calories alone made every rest day read "—", as if the body used nothing.
+  const energy = useMemo(
+    () => dailyEnergyBurn(dailyLogs, sessions, viewDate, { restingKcalPerDay: restingCaloriesPerDay, bodyWeightKg }),
+    [dailyLogs, sessions, viewDate, restingCaloriesPerDay, bodyWeightKg],
   );
+  const kcalBurned = energy.totalKcal;
 
   // Latest VO2max within 60 days (Garmin only re-estimates it after qualifying runs).
   const vo2 = useMemo(() => {
@@ -201,12 +210,31 @@ export function HealthSnapshotCard({ date, log, dailyLogs, sessions, sleepNeedHo
           />
           <ArcRow label={isToday ? 'Now' : 'Ended at'} value={`${battery.value}`} color={band.color} bold />
 
-          <Text style={[styles.sectionLabel, { marginTop: spacing.md }]}>7-DAY HIGH / LOW</Text>
-          <RangeChart data={history} />
-          <Text style={styles.drainCaption}>
-            Each bar spans that day's peak (on waking) down to its trough. Bottoming out
-            repeatedly matters more than any single low day.
-          </Text>
+          <View style={styles.trendHead}>
+            <Text style={styles.sectionLabel}>7-DAY HIGH / LOW</Text>
+            {selectedDay != null && history[selectedDay] ? (
+              <Text style={styles.trendRead}>
+                {format(parseDateString(history[selectedDay].date), 'EEE d')}
+                {'  '}
+                <Text style={{ color: band.color, fontWeight: '900' }}>
+                  {history[selectedDay].high}
+                </Text>
+                <Text style={styles.trendReadDim}> high · </Text>
+                <Text style={{ color: band.color, fontWeight: '900' }}>
+                  {history[selectedDay].low}
+                </Text>
+                <Text style={styles.trendReadDim}> low</Text>
+              </Text>
+            ) : (
+              <Text style={styles.trendReadDim}>tap a day</Text>
+            )}
+          </View>
+          <RangeChart
+            data={history}
+            color={band.color}
+            selected={selectedDay}
+            onSelect={setSelectedDay}
+          />
         </FadeInView>
       )}
 
@@ -266,42 +294,90 @@ function ArcRow({
 }
 
 /**
- * Floating-bar chart of each day's battery high and low — Garmin's own Body
- * Battery view in miniature. A range needs a bar per day that starts somewhere
- * other than zero, which `BarChart` cannot draw, so this is local SVG rather
- * than a reuse.
+ * Each day's battery high and low, as a thin capsule from low to high with a
+ * dot at each end. Garmin's own Body Battery view in miniature.
+ *
+ * Rebuilt after on-device review. What was wrong with the first version:
+ *   - bars were full-column-width, which read as a solid block rather than a range
+ *   - no y-axis at all, so a bar's height meant nothing
+ *   - no way to read the actual numbers
+ *   - bars were coloured by the day's LOW, so a day that bottomed out changed
+ *     colour and looked like an error rather than a Tuesday
+ *
+ * Now: fixed 0-100 axis with gridlines, one accent colour throughout, and every
+ * column is tappable for its exact high/low. A range needs a bar that starts
+ * somewhere other than zero, which `BarChart` cannot draw, so this stays local.
  */
-function RangeChart({ data }: { data: Array<{ date: string; high: number; low: number; logged: boolean }> }) {
+function RangeChart({
+  data, color, onSelect, selected,
+}: {
+  data: Array<{ date: string; high: number; low: number; logged: boolean }>;
+  color: string;
+  onSelect: (i: number | null) => void;
+  selected: number | null;
+}) {
   const [w, setW] = useState(0);
-  const height = 96;
-  const padB = 16;
-  const innerH = height - padB - 4;
+  const height = 118;
+  const padB = 16;      // day letters
+  const padT = 4;
+  const padL = 22;      // y-axis labels
+  const innerH = height - padB - padT;
   const n = data.length;
-  const gap = 8;
-  const barW = n > 0 && w > 0 ? Math.max(6, (w - gap * (n - 1)) / n) : 0;
-  const y = (v: number) => 4 + innerH * (1 - Math.max(0, Math.min(100, v)) / 100);
+  const BAR_W = 7;      // skinny on purpose — this is a range, not a volume bar
+  const DOT_R = 3.4;
+
+  const y = (v: number) => padT + innerH * (1 - clampPct(v) / 100);
+  // ONE column width shared by the bars, the labels, the selection highlight and
+  // the tap targets. They were computed two slightly different ways before, so
+  // the highlight sat a few pixels off its own bar — it read as highlighting the
+  // gap between two days.
+  const colW = Math.max(1, (w - padL) / n);
+  const colX = (i: number) => padL + colW * (i + 0.5);
 
   return (
     <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ width: '100%', height }}>
       {w > 0 && (
         <Svg width={w} height={height}>
-          {[0, 50, 100].map((g) => (
-            <Line key={g} x1={0} x2={w} y1={y(g)} y2={y(g)} stroke={colors.surfaceAlt} strokeWidth={1} />
+          {[0, 25, 50, 75, 100].map((g) => (
+            <G key={g}>
+              <Line
+                x1={padL} x2={w} y1={y(g)} y2={y(g)}
+                stroke={colors.border} strokeWidth={1}
+                strokeDasharray={g === 0 || g === 100 ? undefined : '3,4'}
+              />
+              {(g === 0 || g === 50 || g === 100) && (
+                <SvgText x={padL - 4} y={y(g) + 3.5} fontSize={9} fill={colors.textFaint} textAnchor="end">
+                  {g}
+                </SvgText>
+              )}
+            </G>
           ))}
           {data.map((d, i) => {
-            const x = i * (barW + gap);
+            const x = colX(i);
             const top = y(d.high);
-            const h = Math.max(3, y(d.low) - top);
-            const c = batteryBand(d.low).color;
+            const bottom = y(d.low);
+            const isSel = selected === i;
             return (
-              <G key={d.date}>
+              <G key={d.date} opacity={d.logged ? 1 : 0.35}>
+                {isSel && (
+                  <Rect
+                    x={padL + colW * i} y={padT} width={colW} height={innerH}
+                    rx={4} fill={color} opacity={0.1}
+                  />
+                )}
+                {/* The range itself — ONE colour every day. Bottoming out is
+                    normal (Garmin's own low is 5 on most days); recolouring it
+                    made an ordinary day look like a fault. */}
                 <Rect
-                  x={x} y={top} width={barW} height={h} rx={barW / 2}
-                  fill={c} opacity={d.logged ? 0.9 : 0.3}
+                  x={x - BAR_W / 2} y={top} width={BAR_W} height={Math.max(BAR_W, bottom - top)}
+                  rx={BAR_W / 2} fill={color} opacity={0.35}
                 />
+                <Circle cx={x} cy={top} r={DOT_R} fill={color} />
+                <Circle cx={x} cy={bottom} r={DOT_R} fill={colors.bg} stroke={color} strokeWidth={1.6} />
                 <SvgText
-                  x={x + barW / 2} y={height - 4}
-                  fontSize={9} fill={colors.textFaint} textAnchor="middle"
+                  x={x} y={height - 4} fontSize={9}
+                  fill={isSel ? color : colors.textFaint} textAnchor="middle"
+                  fontWeight={isSel ? '800' : '400'}
                 >
                   {format(parseDateString(d.date), 'EEEEE')}
                 </SvgText>
@@ -310,9 +386,24 @@ function RangeChart({ data }: { data: Array<{ date: string; high: number; low: n
           })}
         </Svg>
       )}
+      {/* Tap targets sit above the SVG so a whole column is hittable, not just
+          the bar — same `colW` slices as the highlight above. */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+        <View style={{ flexDirection: 'row', flex: 1, marginLeft: padL }}>
+          {data.map((d, i) => (
+            <Pressable
+              key={d.date}
+              style={{ flex: 1 }}
+              onPress={() => { haptics.tap(); onSelect(selected === i ? null : i); }}
+            />
+          ))}
+        </View>
+      </View>
     </View>
   );
 }
+
+const clampPct = (v: number) => Math.max(0, Math.min(100, v));
 
 function BatteryRing({ value, color }: { value: number; color: string }) {
   const size = 76;
@@ -405,6 +496,12 @@ const styles = StyleSheet.create({
   },
 
   expanded: { marginTop: spacing.md, gap: 2 },
+  trendHead: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between',
+    marginTop: spacing.md,
+  },
+  trendRead: { color: colors.text, fontSize: fontSize.xs, fontWeight: '700' },
+  trendReadDim: { color: colors.textFaint, fontSize: fontSize.xs, fontWeight: '600' },
   sectionLabel: {
     color: colors.textFaint, fontSize: 9, fontWeight: '800',
     letterSpacing: 1, marginBottom: 4,
