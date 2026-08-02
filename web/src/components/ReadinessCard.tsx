@@ -39,9 +39,16 @@ export function ReadinessCard({ store }: { store: AppStore }) {
     ? `${readiness.sleepAvg3d.toFixed(1)}h${readiness.sleepQualityAvg3d != null ? ` · Q${Math.round(readiness.sleepQualityAvg3d)}` : ''} avg 3d${
       readiness.sleepDebtPenalty ? ` · −${readiness.sleepDebtPenalty} debt` : ''}`
     : 'no data';
-  const loadActual = readiness.weeklyLoadAbsolute != null
-    ? `${Math.round(readiness.weeklyLoadAbsolute)} pts${readiness.weeklyLoadPercent != null ? ` · ${Math.round(readiness.weeklyLoadPercent)}% of wk` : ''}`
-    : 'no sessions';
+  // The old subtitle read "{load} pts · {n}% of wk" beneath a rating that has
+  // never been scored from weekly projection — that phrasing is exactly what
+  // made the athlete conclude it was. The phone card was fixed; this one was
+  // not, so the two clients disagreed about what the row even measured.
+  const fatigueActual = readiness.formValue != null
+    ? `form ${readiness.formValue > 0 ? '+' : ''}${readiness.formValue}`
+    : 'no baseline yet';
+  const rhythmActual = readiness.consecutiveTrainingDays != null
+    ? `${readiness.consecutiveTrainingDays} day${readiness.consecutiveTrainingDays === 1 ? '' : 's'} on`
+    : '';
 
   // "Today's read" — completed-% driven, only meaningful for the current day.
   const isToday = date === todayString();
@@ -81,7 +88,10 @@ export function ReadinessCard({ store }: { store: AppStore }) {
             trend={readiness.hrvTrend}
           />
           <BreakdownRow label="Sleep Rating" actual={sleepActual} value={readiness.sleep} trend={readiness.sleepTrend} />
-          <BreakdownRow label="Load Rating" actual={loadActual} value={readiness.load} trend={readiness.loadTrend} />
+          <BreakdownRow label="Fatigue" actual={fatigueActual} value={readiness.load} trend={readiness.loadTrend} />
+          {readiness.rhythm != null && (
+            <BreakdownRow label="Rhythm" actual={rhythmActual} value={readiness.rhythm} trend="flat" />
+          )}
         </div>
       </div>
 

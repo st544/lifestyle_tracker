@@ -160,6 +160,10 @@ No plateaus anywhere.**
 **Also:** the card prints `"{load} · {n}% of wk"` beneath a rating derived from ACWR.
 That subtitle is what led the athlete to conclude the rating used weekly projection.
 Replace it with the actual driver (Form, and days since rest).
+- Done on the phone in the first pass and **missed on the web card**, which still read
+  "Load Rating · 3646 pts · 73% of wk" — caught by actually rendering the dashboard
+  against the real export during the §9 web check, not by reading the code. The web card
+  now mirrors the phone: Fatigue (`form +2.1`) plus a Rhythm row.
 
 **Expected effect** (state honestly in the PR, do not overclaim): recovery penalised by
 the four-day slope, fatigue no longer pinned, rhythm penalised for nine straight days →
@@ -599,6 +603,10 @@ the Health Connect removal).
   the per-day bars; balance card shows the training-day count.
 - Web: render against the real export and confirm **no line escapes the plot area** at
   all three ranges, and that the guidance bands render.
+  - **Done 2026-08-02.** Loaded the real 139-session export into the dashboard and
+    measured every plotted path's bounding box against the grid rect at 12w / 26w / 52w:
+    **0 escaping paths at every range**, 4 fitness bands + 5 Form bands rendering, no
+    console errors. This is also the check that caught the stale web readiness card.
 
 ## 10. When finished — update the documentation
 
