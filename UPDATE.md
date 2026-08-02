@@ -2,6 +2,27 @@
 
 **Status: IMPLEMENTED** — every section below is built and committed.
 
+## Review record — 2026-08-02
+
+Every section below is implemented. The final review pass re-read this document line by
+line against the code and found **six** items that had already been committed as done and
+were not. They are recorded in place in each section, and summarised here because the
+pattern is the reusable lesson:
+
+| # | Gap | How it was found |
+|---|---|---|
+| 1 | Sleep-debt penalty (§1b) — specced, never written | `grep sleepDebt src/readiness.ts` |
+| 2 | Body-battery drain refit (§4d) — skipped while §4's charge fix shipped | overnight charge read 14.7 low in the §9 suite |
+| 3 | Sleep weighting (§1b) — built as a 3-night mean, not last-night 60% | reading §1b against `sleepTrendScore` |
+| 4 | Form zone bands **and** `LineChart`'s missing negative axis (§3c) — 12 of 26 points rendered outside the chart | reading §3c, then measuring the scale arithmetic |
+| 5 | Daily insight routine/state context (§6) — helpers imported, never called | `grep` for call sites of the imports |
+| 6 | Web readiness card still printing "% of wk" (§1b) | rendering the real export in a browser |
+
+Five were visible by reading the code; **#6 only by running it**. `noUnusedLocals` is now
+enabled in both tsconfigs, which would have caught #5 at build time.
+
+---
+
 | § | Item | Status |
 |---|---|---|
 | 1 | Training readiness redesign | ✅ done (`bae2e20`; sleep-debt penalty followed later) |

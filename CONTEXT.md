@@ -327,6 +327,8 @@ Rebuilt because three of the app's metrics were **structurally incapable of vary
 
 > **DESIGN RULE: before adding a metric, check whether it moves across this athlete's normal week. If it can't, it doesn't belong on the screen.**
 
+> **SECOND DESIGN RULE, learned the hard way on 2026-08-02: a spec section marked done is not evidence it was built.** Re-reading `UPDATE.md` line by line against the code found **six** items that had been committed as complete and were not: the sleep-debt penalty (specced, never written), the body-battery drain refit (§4d, skipped while §4's charge fix shipped), the last-night sleep weighting (built as a 3-night mean instead), the Form zone bands and `LineChart`'s negative axis (12 of 26 plotted points were rendering *outside* the chart), the daily insight's routine/state context (helpers imported, never called, while the prompt told the model to reason about those very numbers), and the web readiness card's stale "% of wk" subtitle. Five were visible by reading; the sixth only by rendering the real export in a browser. `noUnusedLocals` is now on in both tsconfigs specifically to make the dead-import variety a build error.
+
 Weights are now **Recovery 40 · Sleep 25 · Fatigue 20 · Rhythm 15**, all continuous:
 
 - **Recovery** — HRV z-score vs the 42-day median baseline, plus `hrvSlopeZ()`: an OLS slope of ln(HRV) over 5 days in SD/day. **This is the term that was missing.** A z-score is a snapshot; on 2026-08-01 HRV had fallen 84 → 70 over four days and still scored z = −0.35. The old 3-day-mean kicker couldn't catch it because the mean of a falling series sits near its middle. RHR modifier unchanged (it fired correctly at z +1.72).
