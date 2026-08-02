@@ -179,6 +179,53 @@ export function bodyBatteryRange(
   return { high: bb.morning, low: bb.value };
 }
 
+/**
+ * Points gained overnight: this morning's charge minus where yesterday ended.
+ *
+ * This — NOT the wake value — is what the `Body Battery` column of Garmin's
+ * sleep export reports, so it is the one number here directly comparable to
+ * what the athlete reads in Garmin each morning (see the MORNING_CHARGE_OFFSET
+ * note above, which is the mistake that came from confusing the two).
+ *
+ * Returns undefined when neither day has a daily log, since the model's neutral
+ * fallbacks would otherwise manufacture a confident-looking number from nothing.
+ */
+export function overnightCharge(
+  logs: DailyLog[],
+  sessions: Session[],
+  date: string,
+  now: Date = new Date(),
+): number | undefined {
+  const prev = toDateString(subDays(parseDateString(date), 1));
+  const hasData = logs.some((l) => l.date === date || l.date === prev);
+  if (!hasData) return undefined;
+  const today = bodyBattery(logs, sessions, date, now);
+  const yesterday = bodyBattery(logs, sessions, prev, now);
+  return Math.max(0, today.morning - yesterday.value);
+}
+
+/**
+ * The last `days` days of battery highs and lows, oldest first, ending on
+ * `date`. Feeds the 7-day trend in the expanded Health Snapshot: a single day
+ * ending at 5 means little, four in a row means a great deal.
+ */
+export function bodyBatteryHistory(
+  logs: DailyLog[],
+  sessions: Session[],
+  date: string,
+  days = 7,
+  now: Date = new Date(),
+): Array<{ date: string; high: number; low: number; logged: boolean }> {
+  const ref = parseDateString(date);
+  const out: Array<{ date: string; high: number; low: number; logged: boolean }> = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = toDateString(subDays(ref, i));
+    const { high, low } = bodyBatteryRange(logs, sessions, d, now);
+    out.push({ date: d, high, low, logged: logs.some((l) => l.date === d) });
+  }
+  return out;
+}
+
 /** Band color for a battery value — matches the app's neon language. */
 export function batteryBand(value: number): { label: string; color: string } {
   if (value >= 70) return { label: 'Charged', color: '#39FF6A' };

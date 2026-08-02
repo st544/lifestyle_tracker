@@ -1,6 +1,6 @@
 # UPDATE — Readiness redesign, training-balance rebase, chart targets, routine-aware insight
 
-**Status: PARTIALLY IMPLEMENTED** — see the checklist immediately below. §§1, 2, 3, 3c, 4, 5, 6, 6c, 6d are done and committed; §6b and §6e remain.
+**Status: PARTIALLY IMPLEMENTED** — see the checklist immediately below. Everything except §6e is done and committed.
 
 | § | Item | Status |
 |---|---|---|
@@ -11,7 +11,7 @@
 | 4 | Body battery — corrected calibration | ✅ done (`12817d7`) |
 | 5 | This Week — session dates | ✅ done (`12817d7`) |
 | 6 | Routine-aware daily insight | ✅ done (`1b50988`) |
-| 6b | Health Snapshot expandable + history | ⬜ **remaining** |
+| 6b | Health Snapshot expandable + history | ✅ done |
 | 6c | Readiness info modal scroll + simplify | ✅ done (`bae2e20`) |
 | 6d | Today header density | ✅ done (`12817d7`) |
 | 6e | Weekly planning templates | ⬜ **remaining** |
@@ -376,6 +376,18 @@ The card shows one number with no way to see how it got there, and no history.
 
 **Files:** `src/components/HealthSnapshotCard.tsx`, `src/health.ts` (expose a
 `bodyBatteryRange(logs, sessions, date)` returning the day's high/low for the trend)
+
+**As built.** `src/health.ts` gained `overnightCharge()` (today's morning minus where
+yesterday ended — the value that matches Garmin's sleep screen, returning `undefined`
+rather than a modeled guess when neither day has a log) and `bodyBatteryHistory()`.
+The card tracks `expanded` + `viewDate` locally; every derived value reads the VIEWED
+day, not the prop, and collapsing resets to today so it can never reopen stale. The
+range chart is local SVG — `BarChart` cannot draw bars that start off zero.
+
+**Worth knowing:** no daily log in the 2026-08-01 export carries `bodyBattery`, so
+`bodyBattery()`'s `measured` branch never fires in practice today and the modeled
+path is what everyone sees. On Aug 1 the model reads high 75 / charge 44 against
+Garmin's 59 / 52.
 
 ---
 
