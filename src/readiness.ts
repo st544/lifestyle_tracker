@@ -14,8 +14,8 @@
  *                       ln(HRV) slope term. Resting HR is the fallback when HRV
  *                       is missing AND an active modifier (−up to 10) when
  *                       unusually elevated alongside good HRV.
- *     0.25 * sleep    — last 3 nights' hours + quality, minus a sleep-debt
- *                       penalty (−up to 10) for debt beyond 2 h.
+ *     0.25 * sleep    — last night 60% / 3-night mean 40% (hours + quality),
+ *                       minus a sleep-debt penalty (−up to 10) beyond 2 h.
  *     0.20 * fatigue  — Form (fitness − fatigue) from `fitness.ts`. Continuous
  *                       by construction; cannot plateau the way ACWR did.
  *     0.15 * rhythm   — consecutive training days since a true rest day.
@@ -154,48 +154,69 @@ function restingHrScore(
   return { score: clamp(base + trendAdj, 0, 100), trend };
 }
 
+/** Hours slept → 0-100. Flat-topped 7-9.5 h; falls off faster below than above. */
+function hoursToScore(hours: number): number {
+  if (hours >= 7 && hours <= 9.5) return 100;
+  if (hours < 7) return Math.max(0, 100 - (7 - hours) * 30);
+  return Math.max(0, 100 - (hours - 9.5) * 15);
+}
+
+/** One night's sleep score: hours 60% / quality 40%, either alone if that's all there is. */
+function nightScore(hours: number | undefined, quality: number | undefined): number | null {
+  const h = typeof hours === 'number' && hours > 0 ? hoursToScore(hours) : null;
+  const q = typeof quality === 'number' && quality > 0 ? clamp(quality, 0, 100) : null;
+  if (h == null) return q;
+  if (q == null) return h;
+  return 0.6 * h + 0.4 * q;
+}
+
+export interface SleepNight {
+  hours?: number;
+  quality?: number;
+}
+
 /**
- * Sleep-trend component: uses last 3 nights' average hours and quality.
- * One bad night isn't crushing; two in a row is.
+ * Sleep component: **last night 60% / 3-night mean 40%**.
+ *
+ * The earlier version scored the 3-night MEAN alone, which diluted a single bad
+ * night to a third of its weight — so the one input the athlete can feel this
+ * morning barely moved the number. Weighting last night the majority keeps a
+ * rough night visible today while the mean stops one outlier from dominating.
+ *
+ * `nights` is oldest → newest and MUST keep a slot per night (missing values
+ * left undefined) — filtering them out would silently realign "last night" to
+ * whatever was most recently logged.
  */
 function sleepTrendScore(
-  hoursSeq: number[],
-  qualitySeq: number[],
+  nights: SleepNight[],
 ): { score: number | null; trend: TrendDirection; avg3?: number; qualityAvg3?: number } {
+  const hoursSeq = nights.map((n) => n.hours).filter((v): v is number => typeof v === 'number' && v > 0);
+  const qualitySeq = nights.map((n) => n.quality).filter((v): v is number => typeof v === 'number' && v > 0);
   if (hoursSeq.length === 0 && qualitySeq.length === 0) {
     return { score: null, trend: 'unknown' };
   }
 
-  let hoursScore: number | null = null;
-  let avg3: number | undefined;
-  if (hoursSeq.length > 0) {
-    const avg = hoursSeq.reduce((a, b) => a + b, 0) / hoursSeq.length;
-    avg3 = avg;
-    if (avg >= 7 && avg <= 9.5) hoursScore = 100;
-    else if (avg < 7) hoursScore = Math.max(0, 100 - (7 - avg) * 30);
-    else hoursScore = Math.max(0, 100 - (avg - 9.5) * 15);
-  }
+  const avg3 = hoursSeq.length > 0 ? hoursSeq.reduce((a, b) => a + b, 0) / hoursSeq.length : undefined;
+  const qualityAvg3 = qualitySeq.length > 0
+    ? qualitySeq.reduce((a, b) => a + b, 0) / qualitySeq.length
+    : undefined;
 
-  let qualityScore: number | null = null;
-  let qualityAvg3: number | undefined;
-  if (qualitySeq.length > 0) {
-    const avgQ = qualitySeq.reduce((a, b) => a + b, 0) / qualitySeq.length;
-    qualityAvg3 = avgQ;
-    qualityScore = Math.min(100, Math.max(0, avgQ));
-  }
+  const meanScore = nightScore(avg3, qualityAvg3);
+  const last = nights[nights.length - 1];
+  const lastScore = nightScore(last?.hours, last?.quality);
 
   let combined: number | null;
-  if (hoursScore == null) combined = qualityScore;
-  else if (qualityScore == null) combined = hoursScore;
-  else combined = 0.6 * hoursScore + 0.4 * qualityScore;
+  if (lastScore == null) combined = meanScore;
+  else if (meanScore == null) combined = lastScore;
+  else combined = 0.6 * lastScore + 0.4 * meanScore;
 
   // Trend: compare most recent night to the rest
   let trend: TrendDirection = 'flat';
   if (hoursSeq.length >= 2) {
-    const last = hoursSeq[hoursSeq.length - 1];
+    const lastH = hoursSeq[hoursSeq.length - 1];
     const earlier = hoursSeq.slice(0, -1).reduce((a, b) => a + b, 0) / (hoursSeq.length - 1);
-    if (last - earlier > 0.5) trend = 'up';
-    else if (earlier - last > 0.5) trend = 'down';
+    if (lastH - earlier > 0.5) trend = 'up';
+    else if (earlier - lastH > 0.5) trend = 'down';
   }
 
   return { score: combined, trend, avg3, qualityAvg3 };
@@ -383,15 +404,16 @@ export function calculateReadiness(
   const last3Dates = [0, 1, 2].map((n) =>
     toDateString(subDays(parseDateString(date), n)),
   );
-  const sleepHoursSeq = last3Dates
-    .map((d) => dailyLogs.find((l) => l.date === d)?.sleepHours)
-    .filter((v): v is number => typeof v === 'number' && v > 0)
-    .reverse(); // oldest → newest for trend calc
-  const sleepQualSeq = last3Dates
-    .map((d) => dailyLogs.find((l) => l.date === d)?.sleepQuality)
-    .filter((v): v is number => typeof v === 'number' && v > 0)
+  // One slot per night, oldest → newest, holes preserved: `sleepTrendScore`
+  // weights the LAST entry as last night, so compacting the array would let a
+  // two-day-old reading masquerade as this morning's.
+  const sleepNights: SleepNight[] = last3Dates
+    .map((d) => {
+      const l = dailyLogs.find((x) => x.date === d);
+      return { hours: l?.sleepHours, quality: l?.sleepQuality };
+    })
     .reverse();
-  const sleepBase = sleepTrendScore(sleepHoursSeq, sleepQualSeq);
+  const sleepBase = sleepTrendScore(sleepNights);
 
   // Sleep-debt penalty. `sleepDebt` already existed in health.ts and readiness
   // ignored it entirely — three good nights after a bad week read the same as

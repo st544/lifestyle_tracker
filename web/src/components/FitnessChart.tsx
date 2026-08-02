@@ -165,7 +165,10 @@ export function FitnessChart({ sessions, weeks }: Props) {
         <p className="fitness__meaning">{zone.meaning}</p>
         <p className="fitness__meaning">
           Fitness 50–80 is the serious-amateur band (shaded). Ramp above{' '}
-          {FITNESS_TARGETS.rampRate.riskThreshold}/week is the classic injury flag.
+          {FITNESS_TARGETS.rampRate.riskThreshold}/week is the classic injury flag.{' '}
+          Note the sign convention: −10 to −30 is called “Optimal” here because it is
+          where adaptation happens, yet the same value LOWERS training readiness — both
+          are right, one is about building and the other about capacity today.
           {plotted.some((p) => p.clipped) ? ' Some outliers are clipped to keep the scale readable.' : ''}
         </p>
       </div>

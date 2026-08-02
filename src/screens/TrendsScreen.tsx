@@ -393,7 +393,7 @@ export default function TrendsScreen() {
           />
           <LineChart
             title="Form"
-            subtitle="Fitness − fatigue · negative is where fitness is built, positive is race-ready"
+            subtitle="Fitness − fatigue · negative is where fitness is built, positive is race-ready — the same value LOWERS today's readiness"
             series={formSeries}
             height={170}
             targetLeft={0}

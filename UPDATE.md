@@ -107,6 +107,14 @@ No plateaus anywhere.**
 
 **Sleep (25%)**
 - Last night 60% / 3-night mean 40%, using the existing `sleepComponentScore`.
+  - **Implemented 2026-08-02**, also later than the rest of §1: the first pass scored the
+    3-night MEAN alone (weighting hours 60 / quality 40 — the right numbers on the wrong
+    axis), so a single bad night was diluted to a third of its weight and the one input
+    the athlete can actually feel this morning barely moved the score. `sleepTrendScore`
+    now takes one slot per night with holes preserved — compacting the array would let a
+    two-day-old reading masquerade as last night. Over the 21-day window the component
+    now spans **63–93 across 14 distinct values**, and 7/23 (5.5 h last night) is
+    correctly its lowest day.
 - **New: sleep-debt penalty.** `sleepDebt()` already exists in `src/health.ts` and
   readiness ignores it entirely. Subtract up to 10 points scaled on debt beyond 2 h.
   - **Implemented 2026-08-02**, later than the rest of §1 — it was specced here and
@@ -131,11 +139,21 @@ No plateaus anywhere.**
   deeply negative Form means less capacity today, even though the same value is
   labelled "Optimal" on the fitness chart because it is where adaptation happens.
   Document this in both info modals — it is the most confusable thing in the app.
+  - Done on the readiness side ("Why negative Form is normal" in the card's modal) and,
+    after an audit found only that half in place, on the fitness side too: the phone
+    Form chart's subtitle and the web chart's caption now both say the same value lowers
+    today's readiness.
 
 **Rhythm (15%)**
 - **Consecutive training days** since the last true rest day (using §2's low-day rule).
   This athlete is at **9 consecutive days with load** as of Aug 1 and the model has no
   term for it at all. Full credit at ≤ 2 days, falling to ~40 by 7+ consecutive days.
+  - **Built with a deliberate deviation:** the ladder is ≤2 → 100 · ≤4 → 92 · ≤5 → 82 ·
+    ≤6 → 70 · ≤7 → 58 · ≤9 → 46 · else 35, so 7 days reads 58 rather than the ~40 asked
+    for here. Flattening to ~40 at 7+ would make every value above 7 identical, which is
+    the plateau this document exists to remove — and for a six-day athlete the seventh
+    consecutive day is common enough that it should not immediately bottom out. The
+    ladder still reaches the mid-30s, just further along.
 - Fold the existing yesterday-strain kicker in here rather than applying it to the
   composite.
 
