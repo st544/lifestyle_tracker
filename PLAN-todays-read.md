@@ -1,7 +1,19 @@
 # PLAN — Today's Read, rebuilt on the data the app already has
 
-**Status: PLAN. No code written.** Written 2026-08-02. Measurements below come from
-replaying the real 2026-08-01 export, not from estimates.
+**Status: IMPLEMENTED 2026-08-02.** Written and built the same day. Measurements below
+come from replaying the real 2026-08-01 export, not from estimates.
+
+**As built.** `src/messages.ts` now exports `pickTodaysRead` / `generateTodaysRead` over a
+`ReadContext`, with 13 candidate generators; `TodayScreen` assembles the context from what
+it already computes. `scripts/todays-read.test.ts` replays 90 days and enforces §6.
+
+Result against the criteria: **10 distinct candidates** fire (target ≥ 8), the most common
+takes **32%** of days (target ≤ 40%), the volume fallback answers **5 of 90 days** rather
+than 55, longest sentence 95 characters, and no candidate is ever the only possible answer.
+
+Two defects the replay caught that code review had not: a stored `sleepHours: 0` produced
+*"Only 0.0 h last night"* on days with no sleep logged at all, and claims carrying their own
+em-dash rendered two in one sentence. Both are now asserted against, not just fixed.
 
 ---
 

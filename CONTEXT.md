@@ -62,7 +62,7 @@ Primary user journey:
     ├── wellness-insight.ts    # generateWellnessInsight — rule-based 7-day analysis (headline + body + tone, no API call)
     ├── load-form.ts           # calculateLoadForm — EWMA ACWR (λ=2/8 acute, 2/29 chronic; uncoupled, walks daily totals through yesterday + today-once-loaded) + adaptive optimal weekly band (chronic×7×[0.8,1.3]) + HRV/sleep recovery penalty on acute; rolling 7d/28d sums kept for charts
     ├── toast.ts               # Module-level toast singleton API — `toast.show / success / error / warn / info` from anywhere
-    ├── messages.ts            # generateSmartMessage, projectedMessage
+    ├── messages.ts             # **Today's Read** — `pickTodaysRead`/`generateTodaysRead` over a `ReadContext`: 13 independent CANDIDATE generators, each firing with a severity or staying silent, highest wins, rendered `claim — action.` (≤120 chars). Replaced a 2-input branch tree that produced FIVE templates over 60 days with 33 of them on one, restating the load bar beneath it. `generateSmartMessage` is kept ONLY because web/ still calls it. Candidates must never carry their own em-dash (the renderer supplies one) and a stored `sleepHours: 0` means unlogged, not zero — both asserted in `scripts/todays-read.test.ts`, which replays 90 days and enforces ≥8 distinct candidates and no candidate above 40% of days
     ├── storage.ts             # all AsyncStorage CRUD: sessions, templates, settings, dailyLogs, weeklyChecklists, dailyInsights, last-seen
     ├── haptics.ts             # tap/tick/thunk/success/warn/error (wraps expo-haptics)
     ├── sounds.ts              # STUB — no-op until user drops audio files into assets/sounds/

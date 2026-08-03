@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, RefreshControl, Pressable, LayoutChangeEvent, Alert,
 } from 'react-native';
@@ -19,10 +19,12 @@ import { WeekDaysRing } from '../components/WeekDaysRing';
 import { HolyMoonlightSword } from '../components/HolyMoonlightSword';
 import { AcwrCard } from '../components/AcwrCard';
 import { HealthSnapshotCard } from '../components/HealthSnapshotCard';
-import { dailyEnergyBurn } from '../health';
+import { bodyBattery, dailyEnergyBurn } from '../health';
 import { CompetitionCard } from '../components/CompetitionCard';
 import { MonotonyCard } from '../components/MonotonyCard';
-import { calculateMonotony, competitionPhase, competitionRetrospective } from '../training-plan';
+import {
+  calculateMonotony, competitionPhase, competitionRetrospective, deriveRoutine,
+} from '../training-plan';
 import { PlannedSessionModal } from '../components/PlannedSessionModal';
 import {
   getSessions, getSettings, seedDefaultsIfEmpty, updateSession, deleteSession,
@@ -33,15 +35,16 @@ import {
 } from '../storage';
 import { calculateWeeklyLoad, isCompletedSession } from '../load';
 import { calculateLoadForm } from '../load-form';
+import { calculateFitnessSeries, currentFitness } from '../fitness';
 import { readinessBand } from '../readiness';
 import { weekRange, isInRange, todayString, parseDateString } from '../dates';
-import { generateSmartMessage } from '../messages';
+import { generateSmartMessage, generateTodaysRead } from '../messages';
 import { calculateWellness } from '../wellness';
 import { calculateReadiness } from '../readiness';
 import { generateDailyInsight } from '../api/insights';
 import { syncIntervalsIcu } from '../api/intervals-icu-sync';
 import { pullCloudSync, pushCloudSync } from '../api/cloud-sync';
-import { addDays } from 'date-fns';
+import { addDays, subDays } from 'date-fns';
 import { toDateString } from '../dates';
 import { QuickAddBar } from '../components/QuickAddBar';
 // (LoadBar now lives inside TrainingReadinessCard)
@@ -241,6 +244,40 @@ export default function TodayScreen() {
     settings.defaultWeeklyTargetLoad, settings.weekStartsOn, settings.sleepNeedHours,
   );
 
+  /*
+   * TODAY'S READ. Assembled here because every input is already on this screen
+   * — readiness, form, monotony, the ACWR, the battery, the routine. The old
+   * message saw only `weekly.percentCompleted` and spent the card's most
+   * prominent sentence restating the progress bar underneath it.
+   */
+  const todaysRead = useMemo(() => {
+    const fitnessNow = currentFitness(calculateFitnessSeries(sessions));
+    const routine = deriveRoutine(sessions, new Date());
+    const weekdayRate = routine?.byWeekday
+      .find((d) => d.weekday === parseDateString(today).getDay())?.trainingRate;
+    const recentBattery = [3, 2, 1, 0].map((n) => {
+      const d = toDateString(subDays(parseDateString(today), n));
+      return bodyBattery(dailyLogs, sessions, d).value;
+    });
+    return generateTodaysRead({
+      date: today,
+      weekly,
+      sessions,
+      readiness,
+      fitness: fitnessNow ? { form: fitnessNow.form, zone: fitnessNow.zone } : undefined,
+      loadForm: loadFormToday,
+      monotony,
+      lastNightSleep: todayLog?.sleepHours,
+      sleepNeedHours: settings.sleepNeedHours,
+      phase,
+      recentBattery,
+      weekdayTrainingRate: weekdayRate,
+      hour: new Date().getHours(),
+    });
+    // `weekly`/`readiness` are derived from these same inputs each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [today, sessions, dailyLogs, settings, readiness.score, monotony, phase, loadFormToday]);
+
   const onQuickAdd = (type: SessionType) => {
     nav.navigate('AddSession', { type, date: today, startStatus: 'Completed' });
   };
@@ -359,7 +396,7 @@ export default function TodayScreen() {
             <TrainingReadinessCard
               readiness={readiness}
               onPress={() => nav.navigate('Readiness')}
-              smartMessage={smartMessage}
+              smartMessage={todaysRead || smartMessage}
               completedPercent={weekly.percentCompleted}
               projectedPercent={weekly.percentProjected}
             />
