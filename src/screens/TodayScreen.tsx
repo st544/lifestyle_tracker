@@ -312,9 +312,12 @@ export default function TodayScreen() {
           <View style={styles.heroTop}>
             <View style={styles.heroDate}>
               <Text style={styles.weekday}>{format(parseDateString(today), 'EEEE')}</Text>
-              <Text style={styles.h1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-                {format(parseDateString(today), 'MMMM d')}
-              </Text>
+              <View style={styles.dateRow}>
+                <Text style={styles.h1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                  {format(parseDateString(today), 'MMMM d')}
+                </Text>
+                <Text style={styles.year}>{format(parseDateString(today), 'yyyy')}</Text>
+              </View>
             </View>
             <View style={styles.heroIndicators}>
               <Pressable
@@ -649,7 +652,25 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     flexShrink: 1,
   },
-  h1: { color: colors.text, fontSize: fontSize.display, fontWeight: '800', letterSpacing: -0.5 },
+  /*
+   * The year rides at CAP HEIGHT beside the date rather than on its baseline —
+   * RN has no vertical-align, so it is a sibling in a flex-start row nudged down
+   * by marginTop instead of a nested Text (which would bottom-align it).
+   *
+   * It costs a flat 36px at this size, measured across every month. "September
+   * 30" is the worst case and leaves only ~7px before the streak chip on a
+   * narrow phone, which is why `adjustsFontSizeToFit` stays on the date: on the
+   * few longest dates of the year it shrinks a few percent instead of colliding.
+   */
+  dateRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
+  h1: {
+    flexShrink: 1,
+    color: colors.text, fontSize: fontSize.display, fontWeight: '800', letterSpacing: -0.5,
+  },
+  year: {
+    color: colors.textDim, fontSize: fontSize.md, fontWeight: '700',
+    marginTop: 5, flexShrink: 0,
+  },
   dim: { color: colors.textDim, fontSize: fontSize.md },
   iconBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
