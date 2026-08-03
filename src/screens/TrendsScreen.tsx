@@ -156,6 +156,9 @@ export default function TrendsScreen() {
       data: weekly.map((w) => ({ label: w.label, value: fitnessAtWeekEnd(w.startStr)?.fitness ?? null })),
       yAxis: 'left',
       format: (v) => v.toFixed(0),
+      // Fitness is the accumulated base everything else sits on top of — the
+      // fill says "this is the floor", fatigue rides over it as a bare line.
+      area: true,
     },
     {
       name: 'Fatigue',
@@ -203,24 +206,53 @@ export default function TrendsScreen() {
     },
   ];
 
-  const loadData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.load }));
+  const loadSeries: LineSeries[] = [
+    {
+      name: 'Load',
+      color: colors.primary,
+      data: weekly.map((w) => ({ label: w.label, value: w.load })),
+      yAxis: 'left',
+      format: (v) => `${Math.round(v)}`,
+      area: true,
+    },
+  ];
   const sessionsData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.sessions }));
 
   // Combined acute-vs-chronic EWMA line series (one chart, two lines).
+  /**
+   * Acute vs chronic, restyled: acute is the loud line with a filled area
+   * (it is the one that moves), chronic is a cooler solid line to read it
+   * against, and the RATIO rides the right axis as a dashed outline — derived
+   * context rather than a third measurement, so it must not compete visually.
+   */
   const acwrSeries: LineSeries[] = [
     {
       name: 'Acute',
-      color: zelda.rupeeBlue,
+      color: zelda.skyTeal,
       data: weekly.map((w) => ({ label: w.label, value: w.acuteLoad > 0 ? w.acuteLoad : null })),
+      yAxis: 'left',
+      format: (v) => `${Math.round(v)}`,
+      area: true,
+    },
+    {
+      name: 'Chronic',
+      color: zelda.rupeeBlue,
+      data: weekly.map((w) => ({ label: w.label, value: w.chronicLoad > 0 ? w.chronicLoad : null })),
       yAxis: 'left',
       format: (v) => `${Math.round(v)}`,
     },
     {
-      name: 'Chronic',
-      color: zelda.rupeePurple,
-      data: weekly.map((w) => ({ label: w.label, value: w.chronicLoad > 0 ? w.chronicLoad : null })),
-      yAxis: 'left',
-      format: (v) => `${Math.round(v)}`,
+      name: 'Ratio',
+      color: colors.textDim,
+      data: weekly.map((w) => ({
+        label: w.label,
+        value: w.chronicLoad > 0 && w.acuteLoad > 0
+          ? Math.round((w.acuteLoad / w.chronicLoad) * 100) / 100
+          : null,
+      })),
+      yAxis: 'right',
+      format: (v) => v.toFixed(2),
+      dashed: true,
     },
   ];
 
@@ -244,7 +276,16 @@ export default function TrendsScreen() {
       return { label: w.label, value: avg };
     });
   }, [weekly, dailyLogs, sessions, settings.defaultWeeklyTargetLoad, settings.weekStartsOn]);
-  const workoutMinData: BarPoint[] = weekly.map((w) => ({ label: w.label, value: w.workoutMinutes }));
+  const workoutMinSeries: LineSeries[] = [
+    {
+      name: 'Minutes',
+      color: typeColors.Lift,
+      data: weekly.map((w) => ({ label: w.label, value: w.workoutMinutes })),
+      yAxis: 'left',
+      format: (v) => `${Math.round(v)}m`,
+      area: true,
+    },
+  ];
   // A LINE, not bars: weekly mileage is a continuous quantity you read as a
   // trend, and zero-mileage weeks left gaps in the bar chart that looked like
   // missing data rather than weeks without a run.
@@ -396,19 +437,22 @@ export default function TrendsScreen() {
 
       <Section title="Training load" subtitle="Per week">
         <View style={{ gap: spacing.md }}>
-          <BarChart
+          <LineChart
             title="Weekly load"
-            subtitle="Training load points per week"
-            data={loadData}
-            target={settings.defaultWeeklyTargetLoad}
-            color={colors.primary}
+            subtitle="Training load points per week · dashed line is your target"
+            series={loadSeries}
+            height={200}
+            targetLeft={settings.defaultWeeklyTargetLoad}
+            showLatest
             emptyMessage="No completed sessions yet."
           />
           <LineChart
             title="Acute vs chronic load"
-            subtitle="EWMA weekly rates — acute above chronic = building"
+            subtitle="EWMA weekly rates — acute above chronic = building · dashed = their ratio (right axis)"
             series={acwrSeries}
             height={200}
+            showLatest
+            targetRight={1}
             emptyMessage="Log a few weeks of sessions to build a baseline."
           />
           <LineChart
@@ -444,18 +488,19 @@ export default function TrendsScreen() {
             color={typeColors.BJJ}
             format={(v) => String(Math.round(v))}
           />
-          <BarChart
+          <LineChart
             title="Workout minutes"
             subtitle="BJJ, lift, run, climb"
-            data={workoutMinData}
-            color={typeColors.Lift}
-            format={(v) => `${Math.round(v)}m`}
+            series={workoutMinSeries}
+            height={180}
+            showLatest
           />
           <LineChart
             title="Miles run"
             subtitle="Weekly total"
             series={milesSeries}
             height={180}
+            showLatest
             emptyMessage="Add miles to Run sessions to see this chart fill in."
           />
         </View>

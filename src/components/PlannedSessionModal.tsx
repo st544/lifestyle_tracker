@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Pressable, Modal, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, fontSize, radius, typeColors, typeIcons } from '../theme';
 import { Session, Settings } from '../types';
 import { calculateWeeklyLoad, calculateLoadScore, getLoadZone } from '../load';
@@ -31,6 +32,8 @@ interface Props {
 export function PlannedSessionModal({
   session, allSessions, settings, onClose, onCompleted, onEdit, onSkip, onMove, onDelete,
 }: Props) {
+  // Bottom sheet: without the inset the Cancel row sits on the gesture bar.
+  const insets = useSafeAreaInsets();
   const [completing, setCompleting] = useState(false);
   const [burst, setBurst] = useState(0);
 
@@ -84,7 +87,7 @@ export function PlannedSessionModal({
             colors={[color + '22', colors.surface]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={styles.gradient}
+            style={[styles.gradient, { paddingBottom: spacing.xl + insets.bottom }]}
           >
             <View style={styles.grabber} />
 

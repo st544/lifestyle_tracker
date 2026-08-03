@@ -19,6 +19,7 @@ import { LoadBar } from '../components/LoadBar';
 import { SessionCard } from '../components/SessionCard';
 import { AcwrCard } from '../components/AcwrCard';
 import { BarChart, BarPoint } from '../components/BarChart';
+import { LineChart, LineSeries, LinePoint } from '../components/LineChart';
 import { InfoModal, InfoSection, infoStyles } from '../components/InfoModal';
 import * as haptics from '../haptics';
 import { RootStackParamList } from '../navigation';
@@ -149,9 +150,65 @@ export default function WeekScreen() {
       const value = weekSessions
         .filter((s) => s.date === d && isCompletedSession(s))
         .reduce((a, s) => a + (s.loadScore ?? 0), 0);
-      return { label: format(parseDateString(d), 'EEEEE'), value: Math.round(value) };
+      return {
+        label: format(parseDateString(d), 'EEEEE'),
+        // "S" fits the axis; "Saturday" is what you want when you tap it.
+        tooltipLabel: format(parseDateString(d), 'EEEE'),
+        value: Math.round(value),
+      };
     });
   }, [weekSessions, displayedWeek.startStr]);
+
+  /**
+   * Per-day miles and per-day BJJ load for the displayed week, in the same
+   * shape as `dailyLoad`. Both are LINES rather than bars: within a week you
+   * are reading the rhythm — which days carried the running, where the hard
+   * mat sessions fell — and a line with an area makes an empty day read as a
+   * dip rather than as missing data.
+   */
+  const perDay = useMemo(() => {
+    const start = parseDateString(displayedWeek.startStr);
+    const done = weekSessions.filter(isCompletedSession);
+    const miles: LinePoint[] = [];
+    const bjj: LinePoint[] = [];
+    for (let i = 0; i < 7; i++) {
+      const d = toDateString(addDays(start, i));
+      const label = format(parseDateString(d), 'EEE');
+      const onDay = done.filter((x) => x.date === d);
+      miles.push({
+        label,
+        value: Math.round(onDay.filter((x) => x.type === 'Run')
+          .reduce((a, x) => a + (x.miles ?? 0), 0) * 10) / 10,
+      });
+      bjj.push({
+        label,
+        value: Math.round(onDay.filter((x) => x.type === 'BJJ')
+          .reduce((a, x) => a + (x.loadScore ?? 0), 0)),
+      });
+    }
+    return { miles, bjj };
+  }, [weekSessions, displayedWeek.startStr]);
+
+  const milesSeries: LineSeries[] = [
+    {
+      name: 'Miles',
+      color: typeColors.Run,
+      data: perDay.miles,
+      yAxis: 'left',
+      format: (v) => v.toFixed(1),
+      area: true,
+    },
+  ];
+  const bjjSeries: LineSeries[] = [
+    {
+      name: 'BJJ load',
+      color: typeColors.BJJ,
+      data: perDay.bjj,
+      yAxis: 'left',
+      format: (v) => `${Math.round(v)}`,
+      area: true,
+    },
+  ];
 
   const completed = weekSessions.filter(isCompletedSession);
   const planned = weekSessions.filter((s) => s.status === 'Planned');
@@ -342,6 +399,24 @@ export default function WeekScreen() {
         color={zelda.rupeeGreen}
         height={130}
         target={Math.round(weekly.completedLoad / 7)}
+      />
+
+      <LineChart
+        title="Miles run"
+        subtitle="Per day this week"
+        series={milesSeries}
+        height={160}
+        showLatest
+        emptyMessage="Add miles to Run sessions to see this chart fill in."
+      />
+
+      <LineChart
+        title="BJJ load"
+        subtitle="Mat load per day this week"
+        series={bjjSeries}
+        height={160}
+        showLatest
+        emptyMessage="No BJJ sessions logged this week."
       />
 
       <Section title="Counts by type" style={{ marginTop: spacing.lg }}>

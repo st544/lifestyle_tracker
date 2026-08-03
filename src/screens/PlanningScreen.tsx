@@ -3,18 +3,21 @@ import {
   View, Text, StyleSheet, ScrollView, Pressable, Alert, Modal, TextInput,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 
 import { colors, spacing, fontSize, radius, typeColors, typeIcons } from '../theme';
 import {
-  Session, Settings, SessionType, WeeklyTemplate, WeeklyTemplateSlot,
+  Session, Settings, SessionType, WeeklyTemplate, WeeklyTemplateSlot, DEFAULT_SETTINGS,
 } from '../types';
 import {
   addSession, getSessions, getSettings, getWeeklyTemplates,
   upsertWeeklyTemplate, deleteWeeklyTemplate,
 } from '../storage';
 import { ALL_TYPES, TYPE_DEFAULTS } from '../defaults';
+import { calculateWeeklyLoad, getLoadZone } from '../load';
+import { LoadBar } from '../components/LoadBar';
 import { isInRange, parseDateString, todayString } from '../dates';
 import {
   MAX_WEEKLY_TEMPLATES, TEMPLATE_DAY_LABELS, applyTemplateToWeek, describeTemplate,
@@ -60,6 +63,25 @@ export default function PlanningScreen() {
     () => sessions.filter((s) => isInRange(s.date, week.weekStart, week.weekEnd)),
     [sessions, week.weekStart, week.weekEnd],
   );
+
+  /**
+   * What the displayed week actually adds up to — the point of a planning
+   * screen is to see the consequence of a template BEFORE the week starts, and
+   * a grid of type chips does not tell you whether you have built a 3,000-point
+   * week or a 6,000-point one. Uses the same `calculateWeeklyLoad` as This
+   * Week, so the projection here and the bar there cannot disagree.
+   */
+  const preview = useMemo(() => {
+    const w = calculateWeeklyLoad(
+      weekSessions,
+      settings?.defaultWeeklyTargetLoad ?? DEFAULT_SETTINGS.defaultWeeklyTargetLoad,
+      settings?.bodyWeightKg,
+    );
+    const days = new Set(
+      weekSessions.filter((x) => x.type !== 'Rest').map((x) => x.date),
+    ).size;
+    return { weekly: w, days, zone: getLoadZone(w.percentProjected) };
+  }, [weekSessions, settings]);
 
   const onApply = (tpl: WeeklyTemplate) => {
     const { toCreate, skipped } = applyTemplateToWeek(tpl, week.weekStart, weekSessions);
@@ -160,6 +182,34 @@ export default function PlanningScreen() {
             </Pressable>
           </View>
 
+          {/* Projected total for the week on screen, live as templates apply */}
+          <View style={styles.previewRow}>
+            <View>
+              <Text style={styles.previewValue}>
+                {Math.round(preview.weekly.totalProjected).toLocaleString()}
+                <Text style={styles.previewUnit}>
+                  {'  '}/ {Math.round(preview.weekly.totalProjected > 0
+                    ? (settings?.defaultWeeklyTargetLoad ?? DEFAULT_SETTINGS.defaultWeeklyTargetLoad)
+                    : 0).toLocaleString()} pts
+                </Text>
+              </Text>
+              <Text style={styles.previewLabel}>projected for this week</Text>
+            </View>
+            <View style={styles.previewRight}>
+              <Text style={[styles.previewPct, { color: preview.zone.color }]}>
+                {Math.round(preview.weekly.percentProjected)}%
+              </Text>
+              <Text style={styles.previewLabel}>
+                {preview.days} day{preview.days === 1 ? '' : 's'} ·{' '}
+                {preview.weekly.sessionsPlanned + preview.weekly.sessionsCompleted} sessions
+              </Text>
+            </View>
+          </View>
+          <LoadBar
+            completedPercent={preview.weekly.percentCompleted}
+            projectedPercent={preview.weekly.percentProjected}
+          />
+
           {dates.map((d) => {
             const forDay = weekSessions.filter((s) => s.date === d);
             return (
@@ -257,6 +307,10 @@ function TemplateEditor({
 }) {
   const [draft, setDraft] = useState<WeeklyTemplate | null>(template);
   const [pickerDay, setPickerDay] = useState<number | null>(null);
+  // A bare <Modal> draws from y=0, UNDER the status bar / notch — Save was
+  // sitting behind the notification banner. The stack's own screens get this
+  // from the navigator; a raw Modal has to ask for it.
+  const insets = useSafeAreaInsets();
 
   // Re-seed whenever a different template is opened.
   React.useEffect(() => { setDraft(template); setPickerDay(null); }, [template]);
@@ -283,7 +337,7 @@ function TemplateEditor({
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} transparent={false}>
-      <View style={styles.editor}>
+      <View style={[styles.editor, { paddingTop: insets.top }]}>
         <View style={styles.editorHead}>
           <Pressable onPress={onClose} hitSlop={10}>
             <Text style={styles.editorCancel}>Cancel</Text>
@@ -294,7 +348,10 @@ function TemplateEditor({
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={styles.editorBody}>
+        <ScrollView contentContainerStyle={[
+          styles.editorBody,
+          { paddingBottom: spacing.xl + insets.bottom },
+        ]}>
           <TextInput
             value={draft.name}
             onChangeText={(name) => setDraft((d) => (d ? { ...d, name } : d))}
@@ -354,6 +411,15 @@ const styles = StyleSheet.create({
   scroll: { backgroundColor: colors.bg },
   container: { padding: spacing.lg },
 
+  previewRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end',
+    marginBottom: spacing.sm,
+  },
+  previewRight: { alignItems: 'flex-end' },
+  previewValue: { color: colors.text, fontSize: fontSize.xl, fontWeight: '900' },
+  previewUnit: { color: colors.textFaint, fontSize: fontSize.xs, fontWeight: '700' },
+  previewPct: { fontSize: fontSize.xl, fontWeight: '900' },
+  previewLabel: { color: colors.textDim, fontSize: fontSize.xs, marginTop: 1 },
   weekNav: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     marginBottom: spacing.sm,

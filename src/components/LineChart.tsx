@@ -28,9 +28,13 @@ export interface LineSeries {
   area?: boolean;
   /**
    * Draw each point as a ring with a translucent centre rather than a solid
-   * dot, so individual weeks are readable without the line turning into beads.
+   * dot. This is the DEFAULT for sparse series; pass false to force plain dots.
    */
   hollowDots?: boolean;
+  /** Dashed stroke — for a reference/derived series that shouldn't compete. */
+  dashed?: boolean;
+  /** Line weight. Defaults to 2.4 for the primary series feel. */
+  width?: number;
 }
 
 interface Props {
@@ -42,6 +46,11 @@ interface Props {
   targetLeft?: number;
   /** Optional dashed horizontal target line on the RIGHT axis. */
   targetRight?: number;
+  /**
+   * Show each series' most recent value as a coloured readout in the header's
+   * top-right — the number people actually came for, without tapping.
+   */
+  showLatest?: boolean;
   /**
    * Shaded reference bands on the LEFT axis, drawn behind everything. Lets a
    * chart interpret itself instead of showing a bare line (Friel's Form zones
@@ -62,7 +71,8 @@ interface Props {
  * Built on react-native-svg + Pressable. No gesture-handler dependency.
  */
 export function LineChart({
-  title, subtitle, series, height = 220, targetLeft, targetRight, bandsLeft, emptyMessage,
+  title, subtitle, series, height = 220, targetLeft, targetRight, bandsLeft, showLatest,
+  emptyMessage,
 }: Props) {
   const [w, setW] = useState(0);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
@@ -132,6 +142,8 @@ export function LineChart({
   };
 
   const allEmpty = series.every((s) => s.data.every((d) => d.value == null));
+  // Point radius from series density — see the dot block below.
+  const dotR = xLen <= 16 ? 3.8 : xLen <= 30 ? 2.6 : xLen <= 60 ? 1.8 : 0;
 
   // Build polyline `points` strings — split into runs separated by nulls so
   // gaps show as breaks in the line instead of straight lines across.
@@ -184,9 +196,27 @@ export function LineChart({
             <Text style={styles.title}>{title}</Text>
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
           </View>
-          {/* Legend */}
-          <View style={styles.legend}>
-            {series.map((s) => (
+          {/*
+            With `showLatest` the legend doubles as a readout: name over the most
+            recent value, in the series colour. The current number is what the
+            chart is usually consulted for, and tapping to find it is a poor
+            trade for a line you can already see.
+          */}
+          <View style={showLatest ? styles.readout : styles.legend}>
+            {showLatest ? series.map((s) => {
+              const last = [...s.data].reverse().find((d) => d.value != null);
+              const fmt = s.format ?? ((v: number) => String(Math.round(v)));
+              return (
+                <View key={s.name} style={styles.readoutItem}>
+                  <Text style={[styles.readoutLabel, s.dashed ? { color: colors.textFaint } : null]}>
+                    {s.name}
+                  </Text>
+                  <Text style={[styles.readoutValue, { color: s.color }]}>
+                    {last?.value != null ? fmt(last.value) : '—'}
+                  </Text>
+                </View>
+              );
+            }) : series.map((s) => (
               <View key={s.name} style={styles.legendItem}>
                 <View style={[styles.legendDot, { backgroundColor: s.color }]} />
                 <Text style={styles.legendText}>{s.name}</Text>
@@ -301,29 +331,39 @@ export function LineChart({
                       points={run.map((p) => `${p.x},${p.y}`).join(' ')}
                       fill="none"
                       stroke={s.color}
-                      strokeWidth={2}
+                      strokeWidth={s.width ?? (s.dashed ? 1.6 : 2.4)}
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      strokeDasharray={s.dashed ? '5,4' : undefined}
+                      strokeOpacity={s.dashed ? 0.75 : 1}
                     />
                   ))}
-                  {/* Dots at each point */}
-                  {s.data.map((d, i) => {
+                  {/*
+                    Dots are RINGS by default and sized by density: generous on a
+                    weekly series where each point is a real reading you might
+                    tap, shrinking to a marker on a 56-point daily series where
+                    big dots would bead the line into unreadability. A dashed
+                    reference series gets none at all — it is context, not data
+                    you interrogate.
+                  */}
+                  {!s.dashed && dotR > 0 && s.data.map((d, i) => {
                     if (d.value == null) return null;
                     const active = activeIdx === i;
-                    return s.hollowDots ? (
+                    return s.hollowDots === false ? (
                       <Circle
                         key={`${s.name}-pt-${i}`}
                         cx={xAt(i)} cy={yAt(d.value, s.yAxis ?? 'left')}
-                        r={active ? 5 : 3.6}
-                        fill={s.color} fillOpacity={active ? 0.9 : 0.35}
-                        stroke={s.color} strokeWidth={1.6}
+                        r={active ? dotR + 1.5 : dotR}
+                        fill={s.color}
                       />
                     ) : (
                       <Circle
                         key={`${s.name}-pt-${i}`}
                         cx={xAt(i)} cy={yAt(d.value, s.yAxis ?? 'left')}
-                        r={active ? 4 : 2.5}
-                        fill={s.color}
+                        r={active ? dotR + 1.4 : dotR}
+                        fill={active ? s.color : colors.bg}
+                        fillOpacity={active ? 0.95 : 0.9}
+                        stroke={s.color} strokeWidth={active ? 2.2 : 1.8}
                       />
                     );
                   })}
@@ -472,6 +512,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row', flexWrap: 'wrap', gap: 8,
     justifyContent: 'flex-end', flexShrink: 0,
   },
+  readout: { flexDirection: 'row', gap: spacing.md, flexShrink: 0 },
+  readoutItem: { alignItems: 'flex-end' },
+  readoutLabel: {
+    color: colors.textFaint, fontSize: 9, fontWeight: '700',
+    letterSpacing: 0.5, textTransform: 'uppercase',
+  },
+  readoutValue: { fontSize: fontSize.md, fontWeight: '800', marginTop: 1 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendText: { color: colors.textDim, fontSize: 10, fontWeight: '600' },

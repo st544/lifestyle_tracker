@@ -4,8 +4,14 @@ import Svg, { Rect, Line, Text as SvgText, G } from 'react-native-svg';
 import { colors, fontSize, radius, spacing } from '../theme';
 
 export interface BarPoint {
+  /** Short axis label, e.g. the narrow weekday letter. */
   label: string;
   value: number;
+  /**
+   * Fuller label for the tooltip, e.g. "Saturday" where the axis only has room
+   * for "S". Falls back to `label`.
+   */
+  tooltipLabel?: string;
 }
 
 interface Props {
@@ -84,8 +90,8 @@ export function BarChart({
     if (activeIdx == null || !data[activeIdx]) return null;
     const x = padL + activeIdx * (slotW + barGap) + slotW / 2;
     const valStr = fmt(data[activeIdx].value);
-    const label = data[activeIdx].label;
-    const tooltipW = 100;
+    const label = data[activeIdx].tooltipLabel ?? data[activeIdx].label;
+    const tooltipW = 128;
     const tooltipH = 38;
     let tx = x + 8;
     if (tx + tooltipW > w - 4) tx = x - tooltipW - 8;
