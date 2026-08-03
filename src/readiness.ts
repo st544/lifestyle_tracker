@@ -6,7 +6,8 @@
  *   - Readiness : trend-aware, weighted heavily toward HRV + sleep, with
  *                 training load acting as a smaller modifier.
  *
- * Weighting (v2 — see UPDATE.md §1). Every component must be CONTINUOUS: the
+ * Weighting (v2 — see CONTEXT.md, "Training readiness v2"). Every component
+ * must be CONTINUOUS: the
  * v1 load term returned a flat 100 for any ACWR in 0.80-1.30, which is where
  * this athlete lives, so 15% of the score was a constant.
  *     0.40 * recovery — biggest signal. HRV as a z-score against a robust

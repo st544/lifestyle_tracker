@@ -105,7 +105,7 @@ ranked.forEach(([k, n]) => {
   console.log(`  ${String(n).padStart(2)}×  ${k.padEnd(14)} ${example.sentence.slice(0, 78)}`);
 });
 
-// --- acceptance criteria (PLAN-todays-read.md §6) ---------------------------
+// --- acceptance criteria (CONTEXT.md, "Today's Read") -----------------------
 const topShare = ranked[0][1] / picks.length;
 check('at least 8 distinct candidates fire', counts.size >= 8,
   `${counts.size} distinct (old generator: 5 templates)`);

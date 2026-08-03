@@ -71,7 +71,7 @@ Then enter the URL + token on the phone (Settings → Cloud sync, enable + "Push
 | Today | Hero date, training-readiness card (ring + HRV/sleep/load ratings + today's read), daily log row (wellness ring), **Health Snapshot** (body battery, RHR, kcal, steps, VO2max, SpO2, sleep debt — tap to expand the day's battery arc, a 7-day high/low trend and a day stepper), EWMA ACWR gauge card with the adaptive optimal-load band, AI insight card, quick-add, today's sessions (tap a planned session to open the holographic detail panel), week summary, nutrition panel |
 | Calendar | Month view with session-type dots + wellness-tinted days, streak chips, milestone celebrations |
 | Add | Tiles per type, **Planning Mode** (apply a saved weekly template to a whole week), single-session planning, saved session templates |
-| This Week | Load bar vs target, completed/planned totals, 7-day averages, an ACWR (load form) card as of the week's end, **load-by-day bars**, activity minutes/miles, meal-prep checklist, counts by type |
+| This Week | Load bar vs target, completed/planned totals, 7-day averages, an ACWR (load form) card as of the week's end, **load-by-day bars** plus per-day **miles** and **BJJ load** lines, activity minutes/miles, meal-prep checklist, counts by type, and completed/planned sessions **grouped by day** with each day's load total |
 | Trends | 4–26-week charts: weekly load, acute-vs-chronic EWMA line, **fitness/fatigue/form**, **training monotony**, sessions, minutes, miles, per-activity (BJJ/Lift/Run/Climb), wellness overlays with daily 1w/4w/8w spans, weekly HRV/sleep/quality/wellness/readiness lines |
 | Add Session | One-screen form with activity-specific fields (RPE, distance, elevation, calories, hiking difficulty auto-classified from distance+elevation, pack weight) + live load preview with a ⓘ breakdown |
 | Day Detail / Backfill | Per-day sessions with quick-add; one-tap catch-up for the last 7 days |
@@ -94,13 +94,15 @@ All keys are entered in-app, stored locally, and **stripped from exports and the
 
 Full formulas live in [CONTEXT.md](./CONTEXT.md) — treat that as the spec. In brief:
 
-- **Load** (per session) — a calorie/MET-equivalent model: `loadScore = baseEnergyEquivalent × stressMultiplier`, using real active calories when the watch provides them. Hiking uses a v3 energy × progressive-structural-premium model driven by distance + elevation + pack mass (an epic 25 mi / 4,200 ft day ≈ 6,700 pts; a short flat walk ≈ 300). **Imported Runs and BJJ (model v6) use a continuous, Edwards-TRIMP-style time-in-HR-zone intensity factor** — full zone resolution, so a zone-5 interval run scores like the effort it was; manual entries stay RPE-weighted; Lift/Rock Climb keep their RPE adjustments. Weekly target defaults to 4,000 pts. Zones: 0–40% Light · 40–70% Moderate · 70–90% Productive · 90–110% High · 110%+ Overreaching.
+- **Load** (per session) — a calorie/MET-equivalent model: `loadScore = baseEnergyEquivalent × stressMultiplier`, using real active calories when the watch provides them. Hiking uses a v3 energy × progressive-structural-premium model driven by distance + elevation + pack mass (an epic 25 mi / 4,200 ft day ≈ 6,700 pts; a short flat walk ≈ 300). **Imported Runs and BJJ use a continuous, Edwards-TRIMP-style time-in-HR-zone intensity factor** (load model v9) — full zone resolution, so a zone-5 interval run scores like the effort it was; manual entries stay RPE-weighted; Lift/Rock Climb keep their RPE adjustments. Weekly target defaults to 4,000 pts. Zones: 0–40% Light · 40–70% Moderate · 70–90% Productive · 90–110% High · 110%+ Overreaching.
 - **Wellness** (0–100, today) — 40% HRV + 40% sleep (hours + quality) + 20% load balance (from ACWR). HRV is scored as a **z-score against your own 30-day ln(rMSSD) normal range** — Whoop/Garmin-style, judged against your variability rather than fixed thresholds. No HRV *and* no sleep logged → no score (deliberately).
 - **Readiness** (0–100, forward-looking) — **40% recovery** (HRV z-score against a 42-day median baseline, plus a multi-day ln(HRV) slope; resting-HR fallback and an elevation modifier when RHR runs unusually high) + **25% sleep** (last 3 nights, minus a 7-night sleep-debt penalty) + **20% fatigue** (Form = fitness − fatigue, from the Banister model) + **15% rhythm** (consecutive training days since a real rest day) − a kicker when yesterday was unusually big. The Today hero card. The v1 load term was replaced because it returned a flat 100 for any ACWR in 0.80–1.30 — the whole range a consistent athlete lives in — so 15% of the score was a constant.
 
-Plus **EWMA ACWR** (exponentially-weighted acute:chronic workload ratio) with an HRV/sleep-aware recovery adjustment and an **adaptive optimal weekly band** (your chronic load × 0.8–1.3) shown on Today and This Week — bands from Fresh (<0.8) to Spike (>2.0). A **Health Snapshot** card on Today rounds it out: modeled body battery, resting HR vs baseline, kcal burned, steps, VO2max, SpO2, and 7-night sleep debt.
+Plus **EWMA ACWR** (exponentially-weighted acute:chronic workload ratio) with an HRV/sleep-aware recovery adjustment and an **adaptive optimal weekly band** (your chronic load × 0.8–1.3) shown on Today and This Week — bands from Fresh (<0.8) to Spike (>2.0). A **Health Snapshot** card on Today rounds it out: modeled body battery, resting HR vs baseline, calories burned, steps, VO2max, SpO2, and 7-night sleep debt. Tap it to expand the day's battery arc (overnight charge → waking → training drain → awake drain → now), a 7-day high/low chart, and a day stepper. **Burned** is resting + training + everyday steps, not just sessions: resting burn is not published by intervals.icu, so it is a Settings value (default 1,684 kcal/day) pro-rated by time of day, and steps already inside a recorded run or hike are discounted so they are not counted twice.
 
-> ⚠️ If you change any per-activity formula in `src/load.ts`, bump `CURRENT_LOAD_MODEL_VERSION` in `src/storage.ts` so historical sessions recompute onto the new scale.
+**Today's Read** — the sentence under the readiness ring — is chosen from 13 ranked candidates over everything above (HRV slope, Form, monotony, sleep debt, consecutive days, body battery, the ACWR, your actual weekly routine, competition phase). It is rule-based and instant; the separate **AI insight** card is the one that costs an API call, and it advises on *tomorrow* rather than today.
+
+> ⚠️ If you change any per-activity formula in `src/load.ts`, bump `CURRENT_LOAD_MODEL_VERSION` in `src/storage.ts` (currently **9**) so historical sessions recompute onto the new scale.
 
 ---
 
@@ -113,6 +115,7 @@ Plus **EWMA ACWR** (exponentially-weighted acute:chronic workload ratio) with an
 │   ├── types.ts / theme.ts / defaults.ts / dates.ts / navigation.ts
 │   ├── load.ts / load-form.ts / wellness.ts / readiness.ts / hrv.ts / rpe.ts
 │   ├── fitness.ts / health.ts / training-plan.ts / weekly-template.ts / num.ts
+│   ├── messages.ts        # Today's Read — ranked candidates, not a branch tree
 │   │                      # ← the shared pure math (RN-free; consumed read-only by web/)
 │   ├── merge.ts           # cloud-sync reconciliation (LWW + resurrection guard), shared with web/
 │   ├── storage.ts         # AsyncStorage CRUD, export/import JSON, migrations
@@ -123,12 +126,18 @@ Plus **EWMA ACWR** (exponentially-weighted acute:chronic workload ratio) with an
 ├── worker/                # Cloudflare Worker + KV sync mailbox (own package.json; wrangler)
 ├── scripts/
 │   ├── check-pure-core.mjs  # guards that the shared modules stay RN/expo-free
-│   └── merge.test.ts        # unit tests for the sync merge logic
+│   ├── merge.test.ts        # unit tests for the sync merge logic
+│   └── todays-read.test.ts  # 90-day replay: message variety + copy rules
 ├── metro.config.js        # keeps Metro out of web/ and worker/
-└── CONTEXT.md · DESIGN.md
+└── CONTEXT.md · DESIGN.md   # the only two docs — everything else is folded into these
 ```
 
 `npm run check:core` verifies the pure-core invariant; `npx tsc --noEmit` at the root typechecks the mobile app only (web and worker have their own).
+
+> `npx tsx` is **not** installed here and `npx` hangs trying to fetch it. To run a TypeScript script, bundle it first — esbuild lives in `web/node_modules`:
+> ```bash
+> web/node_modules/.bin/esbuild scripts/merge.test.ts --bundle --platform=node --format=cjs --outfile=out.cjs && node out.cjs
+> ```
 
 ---
 

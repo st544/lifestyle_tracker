@@ -2,7 +2,7 @@
 
 > **Read this first.** It's the cheat sheet for any future Claude session picking up this codebase. Pair it with DESIGN.md (style/animation principles).
 >
-> **Recently shipped — the 2026-07-24 algorithm overhaul** (the `UPDATE.md` spec and `report.md` record were folded into this file and deleted — CONTEXT.md is the only doc): the app now ingests ALL available intervals.icu/Garmin data (VO2max, SpO2, steps join HRV/RHR/sleep as ground-truth DailyLog fields; imported sessions carry `avgHr`/`maxHr`/`hrZoneTimes`). Load model **v6**: imported Run/BJJ use a CONTINUOUS Edwards-TRIMP-style zone-intensity factor (manual entries stay RPE-weighted). ACWR is now **EWMA** with an adaptive optimal weekly band, on a gauge card (Today + Week). HRV/RHR recovery scoring is **statistical** (z-scores vs your own 30-day ln(rMSSD)/bpm mean±SD); readiness folds in the EWMA ACWR + an RHR-elevation modifier + a yesterday-strain kicker. New **Health Snapshot** card on Today (body-battery ring, RHR/kcal/steps/VO2max/SpO2/sleep-debt grid). Trends: combined acute-vs-chronic line, Training Readiness line, daily-span chips on Wellness-over-time. WellnessScreen charts got ‹ › week navigation with Latest/Avg. New app icon. Earlier context: intervals.icu is the sole automatic source (Strava/Health Connect/Strain/supplements fully removed), replace-on-sync dedup with edited-import protection, 15-min auto-sync throttle. Web dashboard mirrors the new charts.
+> **CONTEXT.md and DESIGN.md are the only two docs.** Everything else has been folded in and deleted: `report.md` and the first `UPDATE.md` (2026-07-24), then the second `UPDATE.md` and `PLAN-todays-read.md` (2026-08-02). Algorithms, calibrations and gotchas live here; visual and copy rules live in DESIGN.md. Write new records into one of those two — do not start a third.
 
 ## What this app is
 
@@ -329,7 +329,7 @@ Rebuilt because three of the app's metrics were **structurally incapable of vary
 
 > **DESIGN RULE: before adding a metric, check whether it moves across this athlete's normal week. If it can't, it doesn't belong on the screen.**
 
-> **SECOND DESIGN RULE, learned the hard way on 2026-08-02: a spec section marked done is not evidence it was built.** Re-reading `UPDATE.md` line by line against the code found **six** items that had been committed as complete and were not: the sleep-debt penalty (specced, never written), the body-battery drain refit (§4d, skipped while §4's charge fix shipped), the last-night sleep weighting (built as a 3-night mean instead), the Form zone bands and `LineChart`'s negative axis (12 of 26 plotted points were rendering *outside* the chart), the daily insight's routine/state context (helpers imported, never called, while the prompt told the model to reason about those very numbers), and the web readiness card's stale "% of wk" subtitle. Five were visible by reading; the sixth only by rendering the real export in a browser. `noUnusedLocals` is now on in both tsconfigs specifically to make the dead-import variety a build error.
+> **SECOND DESIGN RULE, learned the hard way on 2026-08-02: a spec section marked done is not evidence it was built.** Re-reading the spec line by line against the code found **six** items that had been committed as complete and were not: the sleep-debt penalty (specced, never written), the body-battery drain refit (skipped while the charge fix shipped), the last-night sleep weighting (built as a 3-night mean instead), the Form zone bands and `LineChart`'s negative axis (12 of 26 plotted points were rendering *outside* the chart), the daily insight's routine/state context (helpers imported, never called, while the prompt told the model to reason about those very numbers), and the web readiness card's stale "% of wk" subtitle. Five were visible by reading; the sixth only by rendering the real export in a browser. `noUnusedLocals` is now on in both tsconfigs specifically to make the dead-import variety a build error.
 
 Weights are now **Recovery 40 · Sleep 25 · Fatigue 20 · Rhythm 15**, all continuous:
 
@@ -355,6 +355,47 @@ is not 4.0), load by day, per-activity counts.
 
 A **derived** series never looks like a measured one — the ACWR ratio rides the right axis
 as a thin dashed line with no dots, because it is the other two divided by each other.
+
+---
+
+## Today's Read (`src/messages.ts`)
+
+The sentence under the readiness ring. **Ranked candidates, not a branch tree**:
+13 generators, each returning a candidate with a severity or staying silent; the
+highest severity wins. Adding an observation means adding a generator.
+
+Rule-based and instant — deliberately NOT an API call. `DailyInsightCard` is the
+LLM path (one cached call per day). They answer different questions: Today's
+Read says *what is true right now*, the insight card says *what to do tomorrow*.
+
+| Candidate | Fires when | Severity |
+|---|---|---|
+| `hrv-falling` | `hrvSlope ≤ −0.15` SD/day | 60 + 100×abs(slope), cap 95 |
+| `deep-fatigue` | Form < −30 | 85 |
+| `load-spike` | `adjustedRatio` > 1.5 | 80 |
+| `competition` | taper / race week | 70 |
+| `short-night` | last night < need − 1.5 h **and > 0** | 55–75 |
+| `battery-floor` | ended < 15 on 3 of the last 4 days | 55 |
+| `rhr-elevated` | `rhrModifier ≥ 5` | 50 + modifier |
+| `no-contrast` | monotony index ≥ 1.0 with ≥ 6 training days | 50 |
+| `sleep-debt` | debt ≥ 3 h | 45 + 6×(h−3) |
+| `grinding` | ≥ 6 consecutive training days | 40 + 8×(days−6) |
+| `ready-to-push` | readiness ≥ 85, Form > −10, ≤ 3 days on | 35 |
+| `routine-cue` | a weekday trained ≥ 70% of weeks, nothing logged, after 18:00 | 25 |
+| `volume-*` | always (fallback) | 10–12 |
+
+`volume-*` is the ENTIRE old generator, demoted to what it was: what to say when
+there is nothing more interesting to say. Over a 90-day replay it answers 5 days
+out of 90; it used to answer all of them.
+
+**`scripts/todays-read.test.ts` replays 90 days and enforces**: ≥ 8 distinct
+candidates fire, none above 40% of days, the fallback under 50%, every sentence
+≤ 120 chars, no sentence with two em-dashes, no zero-hour sleep claims, and no
+candidate that is the only possible answer. Current: 10 distinct, top candidate
+32%, longest sentence 95 chars.
+
+⚠️ `generateSmartMessage` still exists ONLY because the web dashboard calls it
+and has no readiness context assembled. Do not extend it.
 
 ---
 
@@ -588,6 +629,8 @@ node scripts/check-pure-core.mjs      # 17 pure modules must stay RN/expo-free
 # esbuild lives in web/node_modules — bundle, then run:
 #   web/node_modules/.bin/esbuild scripts/merge.test.ts --bundle --platform=node #     --format=cjs --outfile=out.cjs && node out.cjs
 #                                       # LWW + resurrection-guard reconciliation
+# Same bundle-then-run for scripts/todays-read.test.ts — a 90-day replay that
+# asserts Today's Read candidate variety and the copy rules.
 npx expo export --platform android    # catches bundler/Metro breakage
 ```
 
