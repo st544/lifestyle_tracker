@@ -6,8 +6,7 @@ import Animated, {
 import { Ionicons } from '@expo/vector-icons';
 import { Session } from '../types';
 import { colors, radius, fontSize, spacing, typeColors, typeIcons } from '../theme';
-import { formatTime, formatDurationCompact, parseDateString } from '../dates';
-import { format } from 'date-fns';
+import { formatTime, formatDurationCompact } from '../dates';
 import { calculateLoadScore } from '../load';
 import * as haptics from '../haptics';
 
@@ -24,10 +23,9 @@ interface Props {
    * Without it a week list is undifferentiated — you can't tell Monday's
    * session from Friday's, which is what made day-to-day load invisible.
    */
-  showDate?: boolean;
 }
 
-export function SessionCard({ session, onPress, compact, bodyWeightKg, showDate }: Props) {
+export function SessionCard({ session, onPress, compact, bodyWeightKg }: Props) {
   const color = typeColors[session.type];
   const score = session.loadScore ?? calculateLoadScore(session, bodyWeightKg);
   const status = session.status;
@@ -76,9 +74,6 @@ export function SessionCard({ session, onPress, compact, bodyWeightKg, showDate 
           </Text>
         </View>
         <View style={styles.metaRow}>
-          {showDate ? (
-            <Text style={styles.metaDate}>{formatDayLabel(session.date)}</Text>
-          ) : null}
           {session.startTime ? (
             <Text style={styles.meta}>{formatTime(session.startTime)}</Text>
           ) : null}
@@ -125,11 +120,6 @@ export function SessionCard({ session, onPress, compact, bodyWeightKg, showDate 
     </Animated.View>
     </Pressable>
   );
-}
-
-/** Short weekday + day, e.g. "Mon 28" — enough to place a session within a week. */
-function formatDayLabel(date: string): string {
-  return format(parseDateString(date), 'EEE d');
 }
 
 const styles = StyleSheet.create({
@@ -195,7 +185,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   hrMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  metaDate: { color: colors.text, fontSize: fontSize.sm, fontWeight: '800' },
   metaDim: {
     color: colors.textDim,
     fontSize: fontSize.sm,

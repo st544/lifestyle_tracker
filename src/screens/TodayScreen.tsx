@@ -38,7 +38,7 @@ import { calculateLoadForm } from '../load-form';
 import { calculateFitnessSeries, currentFitness } from '../fitness';
 import { readinessBand } from '../readiness';
 import { weekRange, isInRange, todayString, parseDateString } from '../dates';
-import { generateSmartMessage, generateTodaysRead } from '../messages';
+import { formatTodaysRead, pickTodaysRead } from '../messages';
 import { calculateWellness } from '../wellness';
 import { calculateReadiness } from '../readiness';
 import { generateDailyInsight } from '../api/insights';
@@ -76,7 +76,6 @@ export default function TodayScreen() {
   const [insightError, setInsightError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
-  const [smartMessage, setSmartMessage] = useState('');
   const firstLoadRef = useRef(true);
 
   // Sticky-banner scroll state. We capture the bottom Y of the readiness card
@@ -151,8 +150,6 @@ export default function TodayScreen() {
     const { startStr, endStr } = weekRange(new Date(), st.weekStartsOn);
     const weekSessions = s.filter((x) => isInRange(x.date, startStr, endStr));
     const weekly = calculateWeeklyLoad(weekSessions, st.defaultWeeklyTargetLoad, st.bodyWeightKg);
-    const newMsg = generateSmartMessage(weekly, s);
-    setSmartMessage(newMsg);
 
     // Load cached insight for tomorrow
     const tomorrow = toDateString(addDays(new Date(), 1));
@@ -259,7 +256,7 @@ export default function TodayScreen() {
       const d = toDateString(subDays(parseDateString(today), n));
       return bodyBattery(dailyLogs, sessions, d).value;
     });
-    return generateTodaysRead({
+    return pickTodaysRead({
       date: today,
       weekly,
       sessions,
@@ -396,7 +393,8 @@ export default function TodayScreen() {
             <TrainingReadinessCard
               readiness={readiness}
               onPress={() => nav.navigate('Readiness')}
-              smartMessage={todaysRead || smartMessage}
+              smartMessage={formatTodaysRead(todaysRead)}
+              readEvidence={todaysRead?.evidence}
               completedPercent={weekly.percentCompleted}
               projectedPercent={weekly.percentProjected}
             />

@@ -54,16 +54,6 @@ export function lastNDays(n: number, includeToday = true): string[] {
   return out;
 }
 
-export function nextNDays(n: number, includeToday = true): string[] {
-  const out: string[] = [];
-  const base = new Date();
-  const start = includeToday ? 0 : 1;
-  for (let i = start; i < n + start; i++) {
-    out.push(toDateString(addDays(base, i)));
-  }
-  return out;
-}
-
 export function formatPretty(dateStr: string): string {
   return format(parseDateString(dateStr), 'EEE, MMM d');
 }

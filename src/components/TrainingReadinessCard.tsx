@@ -18,6 +18,8 @@ interface Props {
 
   // --- Optional "Today's read" section (merged from the old smart-message card)
   smartMessage?: string;
+  /** The number behind Today's Read — shown in the info modal, not the sentence. */
+  readEvidence?: string;
   completedPercent?: number;
   projectedPercent?: number;
 }
@@ -29,7 +31,7 @@ interface Props {
  * as one composite "where am I right now" view instead of two stacked cards.
  */
 export function TrainingReadinessCard({
-  readiness, onPress, smartMessage, completedPercent, projectedPercent,
+  readiness, onPress, smartMessage, readEvidence, completedPercent, projectedPercent,
 }: Props) {
   const [infoOpen, setInfoOpen] = useState(false);
   const band = readinessBand(readiness.score);
@@ -193,6 +195,15 @@ Form ${readiness.formValue > 0 ? '+' : ''}${readiness.formValue} (fitness − fa
               : ''}
           </Text>
         </InfoSection>
+        {readEvidence ? (
+          <InfoSection heading="Behind today's read">
+            <Text style={infoStyles.body}>
+              The sentence at the bottom of this card is picked from every signal the app
+              tracks, not just this week's volume. Today it fired on:{' '}
+              <Text style={infoStyles.bold}>{readEvidence}</Text>.
+            </Text>
+          </InfoSection>
+        ) : null}
         <InfoSection heading="Why negative Form is normal">
           <Text style={infoStyles.body}>
             The fitness chart calls −10 to −30 "Optimal" because that is where fitness is built.

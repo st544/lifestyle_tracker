@@ -34,8 +34,6 @@
 
 import { Session } from './types';
 import { WeeklyLoad, getLoadZone, isCompletedSession } from './load';
-import { subDays } from 'date-fns';
-import { toDateString } from './dates';
 
 /** Everything a candidate may look at. All of it is already computed on Today. */
 export interface ReadContext {
@@ -318,42 +316,6 @@ export function formatTodaysRead(read: TodaysRead | undefined): string {
 /** Convenience: context in, sentence out. */
 export function generateTodaysRead(ctx: ReadContext): string {
   return formatTodaysRead(pickTodaysRead(ctx));
-}
-
-/**
- * @deprecated Superseded by `generateTodaysRead`, which sees the whole picture
- * rather than only this week's volume. Kept because the web dashboard still
- * calls it and has no readiness context assembled yet.
- */
-export function generateSmartMessage(
-  weekly: WeeklyLoad,
-  allSessions: Session[]
-): string {
-  const pct = weekly.percentCompleted;
-  const zone = getLoadZone(pct);
-
-  const yesterday = toDateString(subDays(new Date(), 1));
-  const dayBefore = toDateString(subDays(new Date(), 2));
-  const hard = (date: string) => allSessions.some(
-    (s) => s.date === date && isCompletedSession(s) && (s.intensity ?? 0) >= 7,
-  );
-
-  if (hard(yesterday) && hard(dayBefore)) {
-    return 'You trained hard two days in a row. Consider making today lower-intensity.';
-  }
-  if (pct >= 110) {
-    return `Overreaching territory (${Math.round(pct)}% of target). Prioritize recovery — sauna, mobility, or rest.`;
-  }
-  if (pct >= 90) {
-    return `High load already (${Math.round(pct)}%). Keep today technical or recovery-focused.`;
-  }
-  if (pct >= 70) {
-    return `${zone.label} at ${Math.round(pct)}% of weekly target. Tonight is fine — avoid extra hard rounds.`;
-  }
-  if (pct >= 40) {
-    return `Moderate week so far (${Math.round(pct)}%). Solid pace — a normal session today fits well.`;
-  }
-  return `Light week (${Math.round(pct)}% so far). Good day to add a lift, run, or BJJ if energy is good.`;
 }
 
 export function projectedMessage(

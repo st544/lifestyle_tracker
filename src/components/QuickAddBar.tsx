@@ -11,15 +11,11 @@ import * as haptics from '../haptics';
 
 interface Props {
   onPick: (type: SessionType) => void;
-  targetLabel?: string;
 }
 
-export function QuickAddBar({ onPick, targetLabel }: Props) {
+export function QuickAddBar({ onPick }: Props) {
   return (
     <View>
-      {targetLabel ? (
-        <Text style={styles.headline}>Quick add {targetLabel}</Text>
-      ) : null}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -52,12 +48,6 @@ function QuickAddButton({ type, onPress }: { type: SessionType; onPress: (t: Ses
 }
 
 const styles = StyleSheet.create({
-  headline: {
-    color: colors.textDim,
-    fontSize: fontSize.sm,
-    fontWeight: '600',
-    marginBottom: spacing.sm,
-  },
   row: {
     gap: spacing.sm,
     paddingHorizontal: 2,

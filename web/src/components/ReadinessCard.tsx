@@ -1,8 +1,13 @@
 import { useMemo, useState } from 'react';
 import { calculateReadiness, readinessBand } from '@app/readiness';
 import { calculateWeeklyLoad, getLoadZone } from '@app/load';
-import { generateSmartMessage } from '@app/messages';
-import { isInRange, todayString, weekRange } from '@app/dates';
+import { generateTodaysRead } from '@app/messages';
+import { calculateLoadForm } from '@app/load-form';
+import { calculateFitnessSeries, currentFitness } from '@app/fitness';
+import { calculateMonotony, competitionPhase, deriveRoutine } from '@app/training-plan';
+import { bodyBattery } from '@app/health';
+import { isInRange, todayString, weekRange, parseDateString, toDateString } from '@app/dates';
+import { subDays } from 'date-fns';
 import type { AppStore } from '../data/store';
 import { Ring } from './Ring';
 import { DayNav } from './DayNav';
@@ -57,13 +62,37 @@ export function ReadinessCard({ store }: { store: AppStore }) {
     const { startStr, endStr } = weekRange(new Date(), settings.weekStartsOn);
     const weekSessions = store.sessions.filter((s) => isInRange(s.date, startStr, endStr));
     const weekly = calculateWeeklyLoad(weekSessions, settings.defaultWeeklyTargetLoad, settings.bodyWeightKg);
+    // Same ranked-candidate generator as the phone. The web used to call the
+    // deprecated `generateSmartMessage`, so the two clients showed different
+    // headlines for the same day — parity here is the whole point of sharing
+    // the pure core.
+    const fitnessNow = currentFitness(calculateFitnessSeries(store.sessions));
+    const routine = deriveRoutine(store.sessions, new Date());
+    const weekdayRate = routine?.byWeekday
+      .find((d) => d.weekday === parseDateString(date).getDay())?.trainingRate;
     return {
-      message: generateSmartMessage(weekly, store.sessions),
+      message: generateTodaysRead({
+        date,
+        weekly,
+        sessions: store.sessions,
+        readiness,
+        fitness: fitnessNow ? { form: fitnessNow.form, zone: fitnessNow.zone } : undefined,
+        loadForm: calculateLoadForm(store.sessions, store.dailyLogs, new Date()),
+        monotony: calculateMonotony(store.sessions, new Date()),
+        lastNightSleep: store.dailyLogs.find((l) => l.date === date)?.sleepHours,
+        sleepNeedHours: settings.sleepNeedHours,
+        phase: competitionPhase(settings.competitionDate, date),
+        recentBattery: [3, 2, 1, 0].map((n) =>
+          bodyBattery(store.dailyLogs, store.sessions,
+            toDateString(subDays(parseDateString(date), n))).value),
+        weekdayTrainingRate: weekdayRate,
+        hour: new Date().getHours(),
+      }),
       completed: weekly.percentCompleted,
       projected: weekly.percentProjected,
       zone: getLoadZone(weekly.percentCompleted),
     };
-  }, [isToday, store, settings]);
+  }, [isToday, store, settings, date, readiness]);
 
   return (
     <div

@@ -4,7 +4,7 @@ import {
   DailyLog, WeeklyChecklist, DailyInsight, WeeklyTemplate,
   FoodEntry, Recipe, IgnoredActivity,
 } from './types';
-import { calculateLoadScore, calculateWeeklyLoad, WeeklyLoad } from './load';
+import { calculateLoadScore } from './load';
 import { MAX_WEEKLY_TEMPLATES } from './weekly-template';
 import { weekRange, isInRange } from './dates';
 
@@ -197,14 +197,6 @@ export async function getSessionsForWeek(
   const all = await getSessions();
   const { startStr, endStr } = weekRange(reference, weekStartsOn);
   return all.filter((s) => isInRange(s.date, startStr, endStr));
-}
-
-export async function calculateProjectedWeeklyLoad(
-  reference: Date = new Date()
-): Promise<WeeklyLoad> {
-  const settings = await getSettings();
-  const weekSessions = await getSessionsForWeek(reference, settings.weekStartsOn);
-  return calculateWeeklyLoad(weekSessions, settings.defaultWeeklyTargetLoad, settings.bodyWeightKg);
 }
 
 // --- Templates ---
@@ -531,12 +523,6 @@ export async function updateFoodEntry(
 export async function deleteFoodEntry(id: string): Promise<void> {
   const all = await getFoodEntries();
   await saveFoodEntries(all.filter((e) => e.id !== id));
-}
-
-/** Sum of calories logged on a given date. */
-export async function getCaloriesForDate(date: string): Promise<number> {
-  const entries = await getFoodEntriesForDate(date);
-  return Math.round(entries.reduce((sum, e) => sum + (e.calories || 0), 0));
 }
 
 export async function getRecipes(): Promise<Recipe[]> {

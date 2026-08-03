@@ -129,14 +129,3 @@ export async function syncMorningReadinessReminder(
     return false;
   }
 }
-
-/** Cancel the reminder outright (used when the setting is turned off). */
-export async function cancelMorningReadinessReminder(): Promise<void> {
-  const N = loadNotifications();
-  if (!N) return;
-  try {
-    await N.cancelAllScheduledNotificationsAsync();
-  } catch {
-    /* no-op */
-  }
-}

@@ -15,7 +15,6 @@ interface Props {
   size?: number;
   stroke?: number;
   /** Sub-label below the number. */
-  caption?: string;
   /** Scale suffix shown next to the number (e.g. "/100"). Pass "" to hide. */
   scaleSuffix?: string;
 }
@@ -25,7 +24,7 @@ interface Props {
  * value change; color comes from the wellness band. When `score` is null
  * (no HRV/sleep logged) it shows a muted "—" no-data state.
  */
-export function WellnessRing({ score, size = 110, stroke = 10, caption, scaleSuffix = '/100' }: Props) {
+export function WellnessRing({ score, size = 110, stroke = 10, scaleSuffix = '/100' }: Props) {
   const r = size / 2 - stroke / 2;
   const circumference = 2 * Math.PI * r;
   const band = score != null ? wellnessBand(score) : { label: 'No data', color: colors.textFaint };
@@ -72,7 +71,6 @@ export function WellnessRing({ score, size = 110, stroke = 10, caption, scaleSuf
           ) : null}
         </View>
         <Text style={styles.band}>{band.label.toUpperCase()}</Text>
-        {caption ? <Text style={styles.caption}>{caption}</Text> : null}
       </View>
     </View>
   );
@@ -88,5 +86,4 @@ const styles = StyleSheet.create({
   value: { fontSize: 30, fontWeight: '900', letterSpacing: -1, textAlign: 'center' },
   scale: { color: colors.textFaint, fontSize: 11, fontWeight: '700', marginLeft: 1 },
   band: { color: colors.textDim, fontSize: 10, fontWeight: '800', letterSpacing: 1.5, marginTop: -2 },
-  caption: { color: colors.textFaint, fontSize: 10, marginTop: 2 },
 });
